@@ -13,7 +13,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ pkg-config libsdl2-dev libsdl2-ttf-dev
+          sudo apt-get install -y cmake ninja-build g++ qt6-base-dev
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -34,7 +34,7 @@ jobs:
         with:
           tag_name: zero-tv-latest
           name: ZERO TV latest (ARM64)
-          body: Automated ARM64 build of ZERO TV. Download zero-tv-linux-arm64.tar.gz.
+          body: Automated ARM64 build of ZERO TV using the Qt raster backend.
           files: zero-tv-linux-arm64.tar.gz
           overwrite_files: true
           prerelease: true
