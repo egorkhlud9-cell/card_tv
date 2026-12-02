@@ -1,32 +1,40 @@
-# ZERO TV phone remote (prototype)
+# ZERO TV phone remote
 
-A dependency-free Python remote-control service. It currently provides secure first-run pairing,
-a responsive mobile web interface, status reporting and a bounded action queue. It does **not**
-yet control a media player; playback integration will be added after the target's media stack is
-validated.
+A dependency-free Python remote service with one-time pairing, a responsive mobile
+web interface, and an authenticated action queue. The Qt TV interface polls that
+queue over localhost and currently applies navigation, home/back, YouTube/media
+launch, and PipeWire volume/mute actions.
 
-## Run
+Playback actions (play/pause and seeking) are deliberately reported as unavailable
+until a real media-player backend is installed and connected. The remote does not
+pretend that queued commands have been executed.
 
-Python 3.9+:
+## Install and run
 
-```bash
-python3 remote/server.py
-```
-
-By default it binds to `127.0.0.1:8765`. For access from a phone on the same trusted Wi-Fi:
+The main installer copies and enables `systemd/zero-tv-remote.service`. To manage it:
 
 ```bash
-python3 remote/server.py --listen 0.0.0.0 --port 8765
+systemctl --user status zero-tv-remote.service
+journalctl --user -u zero-tv-remote.service -n 30 --no-pager
+systemctl --user restart zero-tv-remote.service
 ```
 
-The first-run pairing code is printed in the terminal and stored with restrictive permissions in
-`~/.local/state/zero-tv/pairing-code`. Open `http://CARDPUTER-IP:8765` on the phone and enter
-that code. The service issues a random token stored in
-`~/.local/state/zero-tv/remote-token`.
+The service binds to `0.0.0.0:8765` for a phone on the same trusted private Wi-Fi.
+Find the Cardputer's LAN IP with `hostname -I`, then open
+`http://CARDPUTER-IP:8765` on the phone. The one-time pairing code is printed in
+the service journal:
 
-The service uses plain HTTP. Do not expose it to the internet, forward the port, or use it on
-untrusted Wi-Fi. To revoke existing pairing, stop the service and delete
-`~/.local/state/zero-tv/remote-token`; restart to generate a new pairing code.
+```bash
+journalctl --user -u zero-tv-remote.service -n 30 --no-pager
+```
+
+Enter the code on the phone. The server stores a random bearer token under
+`~/.local/state/zero-tv/` with restrictive permissions.
+
+**Network safety:** this prototype uses plain HTTP. Use only on a trusted private
+Wi-Fi network. Do not expose port 8765 to the internet, forward it from a router,
+or use it on an untrusted network. Revoke pairing by stopping the service and
+removing `~/.local/state/zero-tv/remote-token`; restart to generate a new code.
 
 ## API
 
