@@ -35,6 +35,8 @@ See [the measured device profile](docs/DEVICE_PROFILE.md).
 - `docs/ARCHITECTURE.md` — system boundaries and process model.
 - `docs/ROADMAP.md` — milestones and acceptance criteria.
 - `docs/DEVICE_VALIDATION.md` — safe commands to collect hardware facts.
+- `docs/DEVICE_PROFILE.md` — measurements from the actual Cardputer Zero Lite.
+- `docs/MEMORY_FREEZE_POLICY.md` — reversible service suspension and recovery policy.
 - `remote/` — local phone remote service.
 - `scripts/` — read-only diagnostics and safe HDMI status checks.
 - `systemd/` — example user services (not enabled automatically).
