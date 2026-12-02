@@ -2,6 +2,7 @@ import importlib.util
 import json
 import tempfile
 import threading
+import time
 import unittest
 from http.client import HTTPConnection
 from pathlib import Path
@@ -62,6 +63,21 @@ class RemoteApiTests(unittest.TestCase):
         self.assertTrue(remote.TOKEN_FILE.exists())
         status, _ = self.request("POST", "/api/pair", {"code": "123456"})
         self.assertEqual(status, 403)
+
+    def test_one_tap_pairing_uses_pending_local_code(self):
+        status, body = self.request("POST", "/api/pair", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["paired"])
+        self.assertTrue(remote.TOKEN_FILE.exists())
+
+    def test_ui_heartbeat_requires_pairing_token(self):
+        status, _ = self.request("POST", "/api/ui/heartbeat", {})
+        self.assertEqual(status, 401)
+        remote.private_write(remote.TOKEN_FILE, "test-token")
+        status, body = self.request("POST", "/api/ui/heartbeat", {}, token="test-token")
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertLess(time.monotonic() - remote.UI_LAST_SEEN, 1)
 
     def test_action_requires_token_and_allowlist(self):
         remote.private_write(remote.TOKEN_FILE, "test-token")
