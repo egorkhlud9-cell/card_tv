@@ -5,17 +5,11 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-# Force Qt to use the existing Wayland session. DISPLAY is inherited by the
-# user manager on some Raspberry Pi images and can make Qt select the stale X
-# server even when the Wayland socket is available.
 Environment=XDG_RUNTIME_DIR=%t
-Environment=WAYLAND_DISPLAY=wayland-0
-Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
-Environment=QT_QPA_PLATFORM=wayland
-Environment=QT_ENABLE_HIGHDPI_SCALING=1
-UnsetEnvironment=DISPLAY XAUTHORITY
-WorkingDirectory=%h/card_tv
-ExecStart=/opt/zero-tv/zero-tv
+# WAYLAND_DISPLAY is chosen at start by the launcher, which tests that the
+# socket really accepts connections (wayland-0 vs wayland-1 can differ).
+ExecStart=/opt/zero-tv/zero-tv-launch
+WorkingDirectory=%h
 StandardOutput=journal
 StandardError=journal
 Restart=no

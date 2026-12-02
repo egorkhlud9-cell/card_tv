@@ -30,6 +30,17 @@ printf 'XDG_SESSION_TYPE=%s WAYLAND_DISPLAY=%s DISPLAY=%s\n' \
   "${XDG_SESSION_TYPE-}" "${WAYLAND_DISPLAY-}" "${DISPLAY-}"
 ps -eo pid,comm,args | grep -E 'labwc|wayfire|weston|sway|Xorg|Xwayland|APPLaunch' | grep -v grep || true
 echo
+echo "== wayland sockets (connect test) =="
+RT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+for f in "$RT"/wayland-*; do
+  [[ -S "$f" ]] || continue
+  if python3 -c 'import socket,sys;s=socket.socket(socket.AF_UNIX);s.settimeout(1);s.connect(sys.argv[1])' "$f" 2>/dev/null; then
+    echo "$f: LIVE"; else echo "$f: STALE (connection refused)"; fi
+done
+for pid in $(pgrep -x labwc 2>/dev/null); do
+  echo "labwc pid $pid env:"; tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | grep -E '^(WAYLAND_DISPLAY|XDG_RUNTIME_DIR)=' || true
+done
+echo
 echo "== audio / network / bluetooth =="
 ls -la /dev/snd 2>&1 || true
 ip -brief address 2>&1 || true
