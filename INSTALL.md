@@ -1,37 +1,71 @@
-# Installation status
+# ZERO TV installation
 
-ZERO TV is in early development. **Do not install it as a system replacement.**
+## Current status
 
-## Current component: phone remote prototype
+The current ARM64 release is an early Qt6 interface milestone, not a complete
+Smart TV system. The phone remote is a separate prototype and is not yet
+connected to the UI or player.
 
-Requirements: Debian/Linux and Python 3.9+.
+## Install / update on Cardputer Zero Lite
 
-1. Copy or clone this repository to the Cardputer.
-2. Start the remote in loopback mode first:
+From the repository checkout:
 
-   ```bash
-   python3 remote/server.py
-   ```
+```bash
+cd ~/card_tv
+systemctl --user disable --now zero-tv-ui.service 2>/dev/null || true
+sudo apt-get update
+sudo apt-get install -y libqt6widgets6 qt6-wayland fonts-dejavu-core
+curl -fL https://github.com/egorkhlud9-cell/card_tv/releases/download/zero-tv-latest/zero-tv-linux-arm64.tar.gz -o /tmp/zero-tv.tar.gz
+tar -xzf /tmp/zero-tv.tar.gz -C /tmp
+sudo install -d -m 755 /opt/zero-tv
+sudo install -m 755 /tmp/zero-tv /opt/zero-tv/zero-tv
+mkdir -p ~/.config/systemd/user
+curl -fL https://raw.githubusercontent.com/egorkhlud9-cell/card_tv/main/systemd/zero-tv-ui.service -o ~/.config/systemd/user/zero-tv-ui.service
+systemctl --user daemon-reload
+```
 
-3. To test from a phone on the same trusted Wi-Fi, stop it and explicitly bind to the LAN:
+Start manually:
 
-   ```bash
-   python3 remote/server.py --listen 0.0.0.0
-   ```
+```bash
+systemctl --user start zero-tv-ui.service
+```
 
-4. Open the printed address on the phone and pair using the one-time code printed in the terminal.
-5. The interface currently queues commands only. No media player or desktop controls are connected yet.
+Stop:
 
-Do not enable the example systemd service yet. It is a template for later packaging and assumes
-the repository is located at `~/card_tv`.
+```bash
+systemctl --user stop zero-tv-ui.service
+```
 
-## Device diagnostics
+The service is not enabled for autostart. All `systemctl --user` commands
+must be run as the normal logged-in user, without `sudo`.
 
-Run `bash scripts/zero-tv-diagnostics.sh` and follow
-[`docs/DEVICE_VALIDATION.md`](docs/DEVICE_VALIDATION.md). These commands are read-only.
+## Logs
 
-## Removal
+```bash
+systemctl --user status zero-tv-ui.service --no-pager
+journalctl --user -u zero-tv-ui.service -n 60 --no-pager
+```
 
-The current prototype is not installed system-wide. Stop it with Ctrl+C. To revoke phone pairing,
-remove `~/.local/state/zero-tv/remote-token` and restart the service. Remove the checkout directory
-if desired.
+## Current keyboard controls
+
+- Left / Right: change section
+- Up / Down: move card focus
+- Enter: open the currently supported action
+- Esc: exit
+
+YouTube currently opens a browser URL; it is not embedded playback. The local
+media card currently opens the home folder; it is not a media library/player.
+
+## Phone remote prototype
+
+The Python remote is documented in [remote/README.md](remote/README.md). It
+supports pairing and queues allow-listed actions, but the queue is not yet
+connected to the HDMI UI or media player. Do not expose it to the public
+internet; LAN mode uses plain HTTP and is intended only for a trusted home
+network.
+
+## Recovery
+
+If the interface does not appear, do not repeatedly restart it. Read the
+service status and journal once. Stopping the user service returns control to
+the normal desktop; it does not disable SSH or networking.
