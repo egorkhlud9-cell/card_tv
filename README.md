@@ -2,11 +2,7 @@
 
 An opt-in HDMI entertainment shell for the M5Stack Cardputer Zero Lite.
 
-> **Status: active development.** The current build is a functional interface
-> milestone with a paired phone remote for navigation, app launch shortcuts,
-> and PipeWire volume controls. It is not yet a complete Smart TV appliance:
-> embedded video playback, the internal-display HDMI consent prompt, service
-> suspension, and certified Google Cast receiver support are not implemented.
+> **Status: active development.** The current build is an early functional interface milestone with a paired phone remote for navigation, app launch shortcuts, and PipeWire volume controls. It is not yet a complete Smart TV appliance: embedded video playback, the internal-display HDMI consent prompt and first-run personalization wizard, reversible service suspension, and certified Google Cast receiver support are not implemented.
 
 ## Target device
 
@@ -24,7 +20,9 @@ cores, and about 353 MiB of Linux-visible RAM. HDMI was detected at 1920x1080
   Cardputer.
 - User-level systemd UI service explicitly selects Wayland and clears stale
   X11 environment variables inherited by some user managers.
-- Local phone remote with one-time pairing and authenticated actions.
+- Full-height phone remote designed not to scroll, with one-tap first pairing and authenticated actions.
+- Authenticated TV heartbeat so the phone can distinguish a paired remote from a running TV interface.
+- Branded launch splash and richer, colourful vector artwork on the HDMI home screen.
 - Phone navigation actions are consumed by the TV UI; YouTube/media shortcuts
   open the configured system browser/file manager; volume and mute use
   `wpctl` when available.
