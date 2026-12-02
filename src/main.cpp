@@ -22,6 +22,8 @@ class ZeroTV final : public QWidget {
     int section_ = 0;
     int focus_ = 0;
     qreal pulse_ = 0.0;
+    qreal bootProgress_ = 0.0;
+    bool booting_ = true;
     bool pulseForward_ = true;
     bool remoteBusy_ = false;
     QString notice_ = "ZERO TV READY";
@@ -144,6 +146,31 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.scale(width() / 1920.0, height() / 1080.0);
+
+        if (booting_) {
+            QLinearGradient intro(0, 0, 1920, 1080);
+            intro.setColorAt(0.0, QColor("#10152b"));
+            intro.setColorAt(0.55, QColor("#211c43"));
+            intro.setColorAt(1.0, QColor("#071b27"));
+            p.fillRect(0, 0, 1920, 1080, intro);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(144, 119, 255, 35));
+            p.drawEllipse(610, 100, 700, 700);
+            p.setBrush(QColor(80, 220, 239, 28));
+            p.drawEllipse(930, 360, 500, 500);
+            p.setBrush(QColor("#a88bff"));
+            p.drawRoundedRect(820, 330, 116, 116, 34, 34);
+            label(p, 851, 409, "Z", 72, QColor("#101426"), QFont::Black);
+            label(p, 968, 405, "ZERO", 76, QColor("#ffffff"), QFont::Bold);
+            label(p, 1260, 405, "TV", 76, QColor("#6de0ef"), QFont::Bold);
+            label(p, 824, 488, "YOUR SCREEN. YOUR RULES.", 22, QColor("#b7c2df"), QFont::DemiBold);
+            p.setBrush(QColor(255,255,255,35));
+            p.drawRoundedRect(820, 570, 520, 5, 3, 3);
+            p.setBrush(QColor("#8edcf0"));
+            p.drawRoundedRect(820, 570, int(520 * std::clamp(bootProgress_, 0.0, 1.0)), 5, 3, 3);
+            label(p, 820, 625, "INITIALIZING ENTERTAINMENT", 14, QColor("#8292b5"), QFont::DemiBold);
+            return;
+        }
 
         QLinearGradient bg(0, 0, 0, 1080);
         bg.setColorAt(0, QColor("#111a29"));
@@ -282,6 +309,7 @@ public:
         sendHeartbeat();
         QTimer* animation = new QTimer(this);
         connect(animation, &QTimer::timeout, this, [this]() {
+            if (booting_) { bootProgress_ += 0.025; if (bootProgress_ >= 1.0) booting_ = false; }
             pulse_ += pulseForward_ ? 0.018 : -0.018;
             if (pulse_ >= 1.0) pulseForward_ = false;
             if (pulse_ <= 0.0) pulseForward_ = true;
