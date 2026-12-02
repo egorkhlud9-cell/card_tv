@@ -108,6 +108,16 @@ class ZeroTV final : public QWidget {
         }
     }
 
+    void sendHeartbeat() {
+        const QString bearer = token();
+        if (bearer.isEmpty()) return;
+        QNetworkRequest request(QUrl("http://127.0.0.1:8876/api/ui/heartbeat"));
+        request.setRawHeader("Authorization", QByteArray("Bearer ") + bearer.toUtf8());
+        request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+        QNetworkReply* reply = network_.post(request, QByteArray("{}"));
+        connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    }
+
     void pollRemote() {
         if (remoteBusy_) return;
         const QString bearer = token();
@@ -229,6 +239,10 @@ public:
         pollTimer_.setInterval(500);
         connect(&pollTimer_, &QTimer::timeout, this, [this]() { pollRemote(); });
         pollTimer_.start();
+        QTimer* heartbeat = new QTimer(this);
+        connect(heartbeat, &QTimer::timeout, this, [this]() { sendHeartbeat(); });
+        heartbeat->start(2000);
+        sendHeartbeat();
         QTimer* animation = new QTimer(this);
         connect(animation, &QTimer::timeout, this, [this]() {
             pulse_ += pulseForward_ ? 0.018 : -0.018;
