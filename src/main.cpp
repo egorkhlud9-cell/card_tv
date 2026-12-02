@@ -114,7 +114,6 @@ class ZeroTV final : public QWidget {
         if (bearer.isEmpty()) return;
         QNetworkRequest request(QUrl("http://127.0.0.1:8765/api/actions/next"));
         request.setRawHeader("Authorization", QByteArray("Bearer ") + bearer.toUtf8());
-        request.setTransferTimeout(24000);
         remoteBusy_ = true;
         QNetworkReply* reply = network_.get(request);
         connect(reply, &QNetworkReply::finished, this, [this, reply]() {
