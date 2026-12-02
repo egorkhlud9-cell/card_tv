@@ -59,3 +59,8 @@ The initial remote service uses Python's standard library only. See
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+
+## Native ZERO TV interface
+
+A first runnable native SDL2/SDL_ttf interface is included. It runs inside the existing labwc Wayland session and is built for ARM64 by GitHub Actions; the Cardputer does not compile the project. See [Build and first run](docs/BUILD_AND_FIRST_RUN.md) and the `Build ZERO TV (ARM64)` workflow. This is an early runnable UI milestone, not yet the complete media/casting or TV-mode orchestration system.
