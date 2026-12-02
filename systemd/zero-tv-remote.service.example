@@ -1,6 +1,7 @@
 [Unit]
 Description=ZERO TV local phone remote (optional prototype)
-After=network.target
+Wants=network-online.target
+After=network-online.target
 
 [Service]
 Type=simple
