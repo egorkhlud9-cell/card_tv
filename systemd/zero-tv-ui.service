@@ -5,12 +5,10 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-Environment=SDL_VIDEODRIVER=wayland
+Environment=QT_QPA_PLATFORM=wayland
+Environment=QT_ENABLE_HIGHDPI_SCALING=1
 ExecStart=/opt/zero-tv/zero-tv
-Restart=on-failure
-RestartSec=2
-Nice=-5
-OOMScoreAdjust=-250
+Restart=no
 
 [Install]
 WantedBy=default.target
