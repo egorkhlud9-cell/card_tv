@@ -1,0 +1,30 @@
+name: Build ZERO TV (ARM64)
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ pkg-config libsdl2-dev libsdl2-ttf-dev
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp build/zero-tv dist/
+          tar -C dist -czf zero-tv-linux-arm64.tar.gz zero-tv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zero-tv-linux-arm64
+          path: zero-tv-linux-arm64.tar.gz
+          retention-days: 30
