@@ -2,77 +2,70 @@
 
 An opt-in HDMI entertainment shell for the M5Stack Cardputer Zero Lite.
 
-> **Status: early development.** The current Qt6 screen is a rendering/build
-> milestone, not a finished Smart TV product. Phone pairing currently queues
-> remote actions; the UI/player is not yet connected to that queue. Embedded
-> video playback, HDMI consent flow, service suspension, and casting are not
-> implemented. Do not treat the current release as a complete media appliance.
+> **Status: active development.** The current build is a functional interface
+> milestone with a paired phone remote for navigation, app launch shortcuts,
+> and PipeWire volume controls. It is not yet a complete Smart TV appliance:
+> embedded video playback, the internal-display HDMI consent prompt, service
+> suspension, and certified Google Cast receiver support are not implemented.
 
 ## Target device
 
 The measured target is a Cardputer Zero Lite reporting Raspberry Pi Compute
 Module 0 Rev 1.0, Debian 13 ARM64, Linux 6.18.39+rpi-rpi-v8, four Cortex-A53
 cores, and about 353 MiB of Linux-visible RAM. HDMI was detected at 1920x1080
-60 Hz. The internal SPI panel and HDMI use separate DRM devices; this matters
-for the future consent prompt and display routing.
+60 Hz. The internal SPI panel and HDMI use separate DRM devices.
 
 ## Current implementation
 
-- Qt6 Widgets interface rendered with QPainter, running as a client inside the
-  existing labwc Wayland session. It does not start a second compositor.
+- Qt6 Widgets interface rendered with QPainter inside the existing labwc
+  Wayland session. It does not start a second compositor.
+- Animated ambient background and keyboard navigation.
 - ARM64 binary built by GitHub Actions; compilation is not performed on the
   Cardputer.
-- User-level systemd service. It is not enabled for autostart.
-- Keyboard navigation for the current interface.
-- A separate Python standard-library phone-remote prototype with one-time
-  pairing and authenticated, allow-listed actions. The action queue is not yet
-  connected to the TV UI or media player.
+- User-level systemd UI service explicitly selects Wayland and clears stale
+  X11 environment variables inherited by some user managers.
+- Local phone remote with one-time pairing and authenticated actions.
+- Phone navigation actions are consumed by the TV UI; YouTube/media shortcuts
+  open the configured system browser/file manager; volume and mute use
+  `wpctl` when available.
 
-## Research and design constraints
+## Cardputer Zero research
 
-The official CardputerZero launcher uses LVGL 9.5 and a Linux framebuffer
-backend for the small internal display. That is a useful reference for the
-device-side consent UI, input handling, and native application lifecycle. It
-does not by itself solve the separate HDMI Wayland display problem.
-
-The TV UI currently uses Qt6/Wayland because the HDMI display is already
-managed by labwc. This avoids taking DRM/KMS ownership away from the desktop.
-Do not replace the renderer or claim hardware acceleration without testing on
-the actual device.
+The official CardputerZero launcher is built around LVGL 9.5 and supports the
+320x170 ST7789V internal display through Linux framebuffer, as well as SDL2
+simulation. It provides useful reference code for the small-screen consent
+flow, input handling, and process lifecycle. The HDMI UI remains a separate
+Wayland client because labwc already owns the HDMI session.
 
 ## Planned product milestones
 
-1. Reliable start/stop on HDMI with clear logs and no desktop/SSH disruption.
+1. Validate reliable start/stop on the physical HDMI display.
 2. HDMI hot-plug observer plus explicit YES/NO consent on the internal display.
 3. Real media library and player integration, with codec capabilities detected
    at runtime rather than assumed.
-4. Authenticated phone remote connected to navigation and playback controls.
+4. Extend the phone remote to media playback after the player backend is real.
 5. Safe, reversible suspension of selected nonessential services, restoring
    exactly the services that were active before TV mode.
-6. Polished transitions, animations, settings, app catalogue, and further
-   media handoff integrations.
+6. Polished transitions, settings, app catalogue, and further media handoff
+   integrations.
 
-Google Cast receiver compatibility is not claimed. A browser link or a
-YouTube URL is not equivalent to a certified Cast receiver.
+Google Cast receiver compatibility is not claimed. A browser link or a YouTube
+URL is not equivalent to a certified Cast receiver.
 
-## Repository map
+## Install
 
-- `src/` — Qt6 HDMI interface.
-- `remote/` — local phone remote prototype.
-- `systemd/` — user services (not enabled automatically).
-- `scripts/` — diagnostics and installation helpers.
-- `docs/ARCHITECTURE.md` — process boundaries and rendering decisions.
-- `docs/DEVICE_PROFILE.md` — measured hardware profile.
-- `docs/MEMORY_FREEZE_POLICY.md` — reversible service suspension policy.
-- `docs/ROADMAP.md` — milestones and acceptance criteria.
+Download the ARM64 release, extract it into the repository directory, then run
+`scripts/install-zero-tv.sh`. The installer installs the UI and enables the
+phone-remote user service. See `INSTALL.md` for the exact commands.
 
 ## Safety
 
 ZERO TV must remain an opt-in session. It must not replace the host OS, disable
-networking, stop SSH, or freeze the compositor. System changes require a
-backup, explicit consent, and a tested recovery path.
+networking, stop SSH, or freeze the compositor. The phone remote uses plain
+HTTP and is intended only for a trusted private Wi-Fi network; never expose
+port 8765 to the public internet.
 
 ## Build
 
 GitHub Actions builds the ARM64 executable. See
-`.github/workflows/build-arm64.yml` and `INSTALL.md`.
+`.github/workflows/build-arm64.yml`.
