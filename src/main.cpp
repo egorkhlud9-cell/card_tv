@@ -92,10 +92,13 @@ public:
    SDL_Log("Window creation failed: %s", SDL_GetError());
    return false;
   }
-  r=SDL_CreateRenderer(w,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
+  // Use SDL's software renderer on this Raspberry Pi/Mesa stack.
+  // The accelerated Wayland/EGL path currently crashes in Mesa's DRI2 image query.
+  SDL_SetHint(SDL_HINT_RENDER_DRIVER,"software");
+  r=SDL_CreateRenderer(w,-1,SDL_RENDERER_SOFTWARE);
   if(!r) {
-   SDL_Log("Accelerated renderer failed: %s; trying software", SDL_GetError());
-   r=SDL_CreateRenderer(w,-1,SDL_RENDERER_SOFTWARE);
+   SDL_Log("Software renderer creation failed: %s", SDL_GetError());
+   return false;
   }
   if(!r) {
    SDL_Log("Renderer creation failed: %s", SDL_GetError());
