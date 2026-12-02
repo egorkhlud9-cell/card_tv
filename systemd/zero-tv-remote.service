@@ -10,10 +10,6 @@ ExecStart=/usr/bin/python3 %h/card_tv/remote/server.py --listen 0.0.0.0 --port 8
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=%h/.local/state/zero-tv
 StandardOutput=journal
 StandardError=journal
 
