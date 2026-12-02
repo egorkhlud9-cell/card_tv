@@ -22,10 +22,13 @@ ZERO TV turns the Cardputer Zero Lite into an on-demand HDMI media appliance:
 
 ## Hardware target
 
-The target is the Cardputer Zero Lite running Debian 13 (Trixie), ARM64, on the
-RP3A0 / BCM2837 platform with 512 MB RAM. HDMI output is up to 1080p30. Exact
-kernel, DRM connector names, display topology, GPU driver, audio routing and
-available codecs must be detected on the target device rather than assumed.
+The validated device reports **Raspberry Pi Compute Module 0 Rev 1.0**, four
+ARM Cortex-A53 cores (up to 1 GHz), Debian 13 (Trixie) ARM64, and Linux
+6.18.39+rpt-rpi-v8. Linux currently reports **361,392 kB (about 353 MiB) of
+system-visible RAM**. The boot configuration reserves 128 MiB with
+`gpu_mem=128`; do not confuse this with installed physical RAM. The HDMI
+connector was detected and advertised 1920×1080 modes during validation.
+See [the measured device profile](docs/DEVICE_PROFILE.md).
 
 ## Repository map
 
