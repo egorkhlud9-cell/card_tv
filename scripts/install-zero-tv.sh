@@ -29,6 +29,6 @@ echo
 echo "Phone remote is enabled on trusted local Wi-Fi:"
 echo "  systemctl --user status zero-tv-remote.service"
 echo "  journalctl --user -u zero-tv-remote.service -n 20 --no-pager"
-echo "Open http://CARDPUTER-IP:8765 on your phone."
+echo "Open http://CARDPUTER-IP:8876 on your phone."
 echo "The first-run pairing code is in the remote service journal."
 echo "The remote uses plain HTTP: never expose port 8765 to the public internet."
