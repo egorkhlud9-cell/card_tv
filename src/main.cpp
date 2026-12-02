@@ -184,14 +184,26 @@ protected:
         label(p, 1665, 86, QDateTime::currentDateTime().toString("HH:mm"), 42,
               QColor("#f5f7fc"), QFont::DemiBold);
 
-        p.setBrush(QColor("#172337"));
-        p.setPen(QPen(QColor("#293b56"), 1));
+        QLinearGradient heroGradient(360, 270, 1820, 570);
+        heroGradient.setColorAt(0.0, QColor("#222d59"));
+        heroGradient.setColorAt(0.48, QColor("#47346e"));
+        heroGradient.setColorAt(1.0, QColor("#176477"));
+        p.setBrush(heroGradient);
+        p.setPen(QPen(QColor("#6977b8"), 1));
         p.drawRoundedRect(360, 270, 1460, 300, 24, 24);
-        p.fillRect(402, 312, 6, 214, QColor("#789fff"));
-        label(p, 438, 350, "ZERO TV  /  THE BIG SCREEN", 16, QColor("#91afe8"), QFont::DemiBold);
-        label(p, 438, 420, "Entertainment,", 54, QColor("#f9fafc"), QFont::Bold);
-        label(p, 438, 482, "without the noise.", 54, QColor("#f9fafc"), QFont::Bold);
-        label(p, 442, 530, "Your screen. Your rules.", 22, QColor("#a5b4ca"));
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(132, 115, 255, 58));
+        p.drawEllipse(1390, 210, 390, 390);
+        p.setBrush(QColor(93, 220, 239, 42));
+        p.drawEllipse(1540, 310, 260, 260);
+        p.setBrush(QColor(255, 119, 181, 35));
+        p.drawEllipse(1210, 330, 210, 210);
+        p.setBrush(QColor(255, 255, 255, 22));
+        p.drawRoundedRect(1510, 318, 190, 132, 24, 24);
+        label(p, 438, 350, "✦  ZERO TV  /  THE BIG SCREEN", 16, QColor("#d3d5ff"), QFont::DemiBold);
+        label(p, 438, 420, "Entertainment,", 54, QColor("#ffffff"), QFont::Bold);
+        label(p, 438, 482, "without the noise.", 54, QColor("#ffffff"), QFont::Bold);
+        label(p, 442, 530, "Your screen. Your rules.", 22, QColor("#d2d9f5"));
 
         label(p, 360, 630, "PICK UP WHERE YOU LEFT OFF", 15, QColor("#91a3bd"), QFont::DemiBold);
         const int cardW = 340, cardY = 674, gap = 25;
@@ -202,10 +214,35 @@ protected:
             p.setPen(QPen(selected ? QColor("#7da5ff") : QColor("#273246"), selected ? 3 : 1));
             p.drawRoundedRect(x, cardY, cardW, 230, 18, 18);
             p.setPen(Qt::NoPen);
-            p.setBrush(cards_[i].color);
+            QLinearGradient artwork(x + 13, cardY + 13, x + cardW - 13, cardY + 137);
+            artwork.setColorAt(0.0, cards_[i].color.lighter(155));
+            artwork.setColorAt(1.0, cards_[i].color.darker(145));
+            p.setBrush(artwork);
             p.drawRoundedRect(x + 13, cardY + 13, cardW - 26, 124, 13, 13);
-            p.fillRect(x + 36, cardY + 37, 4, 76, QColor(235, 240, 255, 190));
-            label(p, x + 58, cardY + 83, cards_[i].tag, 15, QColor("#f0f3fa"), QFont::DemiBold);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(255, 255, 255, 34));
+            p.drawEllipse(x + cardW - 132, cardY - 5, 145, 145);
+            p.setBrush(QColor(255, 255, 255, 20));
+            p.drawEllipse(x + cardW - 90, cardY + 38, 92, 92);
+            p.setBrush(QColor(8, 12, 24, 65));
+            p.drawRoundedRect(x + 28, cardY + 29, 86, 86, 20, 20);
+            if (i == 1) {
+                QPolygon play; play << QPoint(x + 58, cardY + 49) << QPoint(x + 58, cardY + 96) << QPoint(x + 94, cardY + 72);
+                p.setBrush(QColor("#ffffff")); p.drawPolygon(play);
+            } else if (i == 2) {
+                p.setBrush(QColor("#d8f6ff")); p.drawRoundedRect(x + 48, cardY + 53, 48, 34, 7, 7);
+                p.setBrush(QColor("#9de8ef")); p.drawRoundedRect(x + 48, cardY + 47, 22, 10, 4, 4);
+            } else if (i == 3) {
+                p.setPen(QPen(QColor("#ffffff"), 5, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(x + 71, cardY + 47, x + 71, cardY + 99);
+                p.drawLine(x + 45, cardY + 73, x + 97, cardY + 73);
+                p.setPen(Qt::NoPen);
+            } else {
+                p.setBrush(QColor("#ffffff")); p.drawEllipse(x + 56, cardY + 58, 31, 31);
+                p.setBrush(QColor(255,255,255,90)); p.drawEllipse(x + 94, cardY + 35, 13, 13);
+            }
+            p.fillRect(x + 128, cardY + 35, 3, 70, QColor(255, 255, 255, 155));
+            label(p, x + 148, cardY + 83, cards_[i].tag, 15, QColor("#ffffff"), QFont::DemiBold);
             label(p, x + 22, cardY + 177, cards_[i].title, 19, QColor("#f5f7fb"), QFont::DemiBold);
             label(p, x + 22, cardY + 207, cards_[i].subtitle, 14, QColor("#9baabd"));
         }
