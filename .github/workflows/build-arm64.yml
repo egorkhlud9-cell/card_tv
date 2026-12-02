@@ -4,7 +4,7 @@ on:
     branches: [main, master]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
@@ -23,8 +23,19 @@ jobs:
           mkdir -p dist
           cp build/zero-tv dist/
           tar -C dist -czf zero-tv-linux-arm64.tar.gz zero-tv
-      - uses: actions/upload-artifact@v4
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
         with:
           name: zero-tv-linux-arm64
           path: zero-tv-linux-arm64.tar.gz
           retention-days: 30
+      - name: Publish public release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: zero-tv-latest
+          name: ZERO TV latest (ARM64)
+          body: Automated ARM64 build of ZERO TV. Download zero-tv-linux-arm64.tar.gz.
+          files: zero-tv-linux-arm64.tar.gz
+          overwrite_files: true
+          prerelease: true
+          make_latest: false
