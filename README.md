@@ -1,66 +1,78 @@
 # ZERO TV
 
-A lightweight, consent-based Smart TV environment for the M5Stack Cardputer Zero Lite.
+An opt-in HDMI entertainment shell for the M5Stack Cardputer Zero Lite.
 
-> **Status: early development / hardware validation required.**
->
-> This repository is the engineering foundation for ZERO TV. It does not yet claim
-> Chromecast receiver compatibility, a complete app store, or a finished TV launcher.
-> Hardware-specific behaviour must be verified on a real Cardputer Zero Lite before
-> enabling any system changes.
+> **Status: early development.** The current Qt6 screen is a rendering/build
+> milestone, not a finished Smart TV product. Phone pairing currently queues
+> remote actions; the UI/player is not yet connected to that queue. Embedded
+> video playback, HDMI consent flow, service suspension, and casting are not
+> implemented. Do not treat the current release as a complete media appliance.
 
-## Product direction
+## Target device
 
-ZERO TV turns the Cardputer Zero Lite into an on-demand HDMI media appliance:
+The measured target is a Cardputer Zero Lite reporting Raspberry Pi Compute
+Module 0 Rev 1.0, Debian 13 ARM64, Linux 6.18.39+rpi-rpi-v8, four Cortex-A53
+cores, and about 353 MiB of Linux-visible RAM. HDMI was detected at 1920x1080
+60 Hz. The internal SPI panel and HDMI use separate DRM devices; this matters
+for the future consent prompt and display routing.
 
-- HDMI connection is detected, but TV mode is **never entered automatically**.
-- The user explicitly accepts or declines TV mode on the device.
-- A dedicated TV interface is shown on the external display.
-- A phone connects to a local, authenticated remote-control web app.
-- Debian and the normal Cardputer environment remain recoverable.
-- The interface is designed for low memory use and graceful degradation.
+## Current implementation
 
-## Hardware target
+- Qt6 Widgets interface rendered with QPainter, running as a client inside the
+  existing labwc Wayland session. It does not start a second compositor.
+- ARM64 binary built by GitHub Actions; compilation is not performed on the
+  Cardputer.
+- User-level systemd service. It is not enabled for autostart.
+- Keyboard navigation for the current interface.
+- A separate Python standard-library phone-remote prototype with one-time
+  pairing and authenticated, allow-listed actions. The action queue is not yet
+  connected to the TV UI or media player.
 
-The validated device reports **Raspberry Pi Compute Module 0 Rev 1.0**, four
-ARM Cortex-A53 cores (up to 1 GHz), Debian 13 (Trixie) ARM64, and Linux
-6.18.39+rpt-rpi-v8. Linux currently reports **361,392 kB (about 353 MiB) of
-system-visible RAM**. The boot configuration reserves 128 MiB with
-`gpu_mem=128`; do not confuse this with installed physical RAM. The HDMI
-connector was detected and advertised 1920×1080 modes during validation.
-See [the measured device profile](docs/DEVICE_PROFILE.md).
+## Research and design constraints
+
+The official CardputerZero launcher uses LVGL 9.5 and a Linux framebuffer
+backend for the small internal display. That is a useful reference for the
+device-side consent UI, input handling, and native application lifecycle. It
+does not by itself solve the separate HDMI Wayland display problem.
+
+The TV UI currently uses Qt6/Wayland because the HDMI display is already
+managed by labwc. This avoids taking DRM/KMS ownership away from the desktop.
+Do not replace the renderer or claim hardware acceleration without testing on
+the actual device.
+
+## Planned product milestones
+
+1. Reliable start/stop on HDMI with clear logs and no desktop/SSH disruption.
+2. HDMI hot-plug observer plus explicit YES/NO consent on the internal display.
+3. Real media library and player integration, with codec capabilities detected
+   at runtime rather than assumed.
+4. Authenticated phone remote connected to navigation and playback controls.
+5. Safe, reversible suspension of selected nonessential services, restoring
+   exactly the services that were active before TV mode.
+6. Polished transitions, animations, settings, app catalogue, and further
+   media handoff integrations.
+
+Google Cast receiver compatibility is not claimed. A browser link or a
+YouTube URL is not equivalent to a certified Cast receiver.
 
 ## Repository map
 
-- `docs/ARCHITECTURE.md` — system boundaries and process model.
+- `src/` — Qt6 HDMI interface.
+- `remote/` — local phone remote prototype.
+- `systemd/` — user services (not enabled automatically).
+- `scripts/` — diagnostics and installation helpers.
+- `docs/ARCHITECTURE.md` — process boundaries and rendering decisions.
+- `docs/DEVICE_PROFILE.md` — measured hardware profile.
+- `docs/MEMORY_FREEZE_POLICY.md` — reversible service suspension policy.
 - `docs/ROADMAP.md` — milestones and acceptance criteria.
-- `docs/DEVICE_VALIDATION.md` — safe commands to collect hardware facts.
-- `docs/DEVICE_PROFILE.md` — measurements from the actual Cardputer Zero Lite.
-- `docs/MEMORY_FREEZE_POLICY.md` — reversible service suspension and recovery policy.
-- `remote/` — local phone remote service.
-- `scripts/` — read-only diagnostics and safe HDMI status checks.
-- `systemd/` — example user services (not enabled automatically).
-- `ui/` — interface design and preview assets.
 
-## Safety and installation policy
+## Safety
 
-The first milestone is read-only diagnostics and a local remote prototype.
-No installer will overwrite boot configuration, replace the desktop, disable
-network services, or change display-manager configuration without an explicit
-backup and a reversible uninstall path.
+ZERO TV must remain an opt-in session. It must not replace the host OS, disable
+networking, stop SSH, or freeze the compositor. System changes require a
+backup, explicit consent, and a tested recovery path.
 
-Never run an installer as root until its actions have been reviewed.
+## Build
 
-## Development
-
-The initial remote service uses Python's standard library only. See
-[`remote/README.md`](remote/README.md).
-
-## License
-
-MIT. See [LICENSE](LICENSE).
-
-
-## Native ZERO TV interface
-
-A first runnable native SDL2/SDL_ttf interface is included. It runs inside the existing labwc Wayland session and is built for ARM64 by GitHub Actions; the Cardputer does not compile the project. See [Build and first run](docs/BUILD_AND_FIRST_RUN.md) and the `Build ZERO TV (ARM64)` workflow. This is an early runnable UI milestone, not yet the complete media/casting or TV-mode orchestration system.
+GitHub Actions builds the ARM64 executable. See
+`.github/workflows/build-arm64.yml` and `INSTALL.md`.
