@@ -260,13 +260,13 @@ input{width:100%;background:#0d0f14;border:1px solid #343844;border-radius:12px;
 <p class="fine">ZERO TV · LOCAL NETWORK ONLY<br>Playback controls become active when the media backend is connected.</p>
 </main><div class="toast" id="toast"></div>
 <script>
-const $=s=>document.querySelector(s);let token=localStorage.getItem("zero-tv-token");
+const $=s=>document.querySelector(s);let token=localStorage.getItem("zero-tv-token"),tvOnline=false;
 function toast(t){const n=$("#toast");n.textContent=t;n.classList.add("show");setTimeout(()=>n.classList.remove("show"),1800)}
 async function api(path,opts={}){const headers={"Content-Type":"application/json",...(opts.headers||{})};if(token)headers.Authorization="Bearer "+token;const r=await fetch(path,{...opts,headers});const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||"Request failed");return data}
-async function refresh(){try{const s=await api("/api/status");$("#state").textContent=s.paired?"PAIRED":"PAIRING";const tv=$("#tvstate");if(tv)tv.textContent=s.tv_online?"TV CONNECTED":"TV NOT CONNECTED";if(token&&s.paired){$("#remote").style.display="flex";$("#pair").style.display="none"}else{$("#remote").style.display="none";$("#pair").style.display="block"}}catch(e){$("#state").textContent="OFFLINE"}}
+async function refresh(){try{const s=await api("/api/status");$("#state").textContent=s.paired?"PAIRED":"PAIRING";tvOnline=!!s.tv_online;const tv=$("#tvstate");if(tv)tv.textContent=tvOnline?"TV CONNECTED":"TV NOT CONNECTED";if(token&&s.paired){$("#remote").style.display="flex";$("#pair").style.display="none"}else{$("#remote").style.display="none";$("#pair").style.display="block"}}catch(e){$("#state").textContent="OFFLINE"}}
 $("#pairBtn").addEventListener("click",async()=>{try{const r=await api("/api/pair",{method:"POST",body:JSON.stringify({})});token=r.token;localStorage.setItem("zero-tv-token",token);$("#pairError").textContent="";toast("Phone paired");refresh()}catch(e){$("#pairError").textContent="Could not pair. Make sure ZERO TV remote is running on this Wi-Fi."}});
-document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",async()=>{try{await api("/api/actions",{method:"POST",body:JSON.stringify({action:b.dataset.action})});if(["play_pause","seek_back","seek_forward","volume_down","volume_up","mute"].includes(b.dataset.action))toast("Queued — media backend pending")}catch(e){toast("Connection error")}}));
-document.querySelectorAll("[data-open]").forEach(b=>b.addEventListener("click",async()=>{try{await api("/api/actions",{method:"POST",body:JSON.stringify({action:"open_app",value:b.dataset.open})});toast(b.dataset.open+" queued")}catch(e){toast("Connection error")}}));
+document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",async()=>{try{await api("/api/actions",{method:"POST",body:JSON.stringify({action:b.dataset.action})});if(!tvOnline)toast("TV MODE IS NOT RUNNING");else if(["play_pause","seek_back","seek_forward"].includes(b.dataset.action))toast("MEDIA PLAYER NOT CONNECTED");else toast("SENT TO ZERO TV")}catch(e){toast("REMOTE CONNECTION ERROR")}}));
+document.querySelectorAll("[data-open]").forEach(b=>b.addEventListener("click",async()=>{try{await api("/api/actions",{method:"POST",body:JSON.stringify({action:"open_app",value:b.dataset.open})});toast(tvOnline?"OPENING "+b.dataset.open.toUpperCase():"TV MODE IS NOT RUNNING")}catch(e){toast("REMOTE CONNECTION ERROR")}}));
 refresh();
 </script></body></html>"""
 
