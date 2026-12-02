@@ -1,0 +1,16 @@
+[Unit]
+Description=ZERO TV fullscreen interface
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Environment=SDL_VIDEODRIVER=wayland
+ExecStart=/opt/zero-tv/zero-tv
+Restart=on-failure
+RestartSec=2
+Nice=-5
+OOMScoreAdjust=-250
+
+[Install]
+WantedBy=default.target
