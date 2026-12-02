@@ -75,13 +75,32 @@ class TV {
  }
 public:
  bool init(){
-  if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return false;
-  if(TTF_Init()!=0)return false;
+  if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0) {
+   SDL_Log("SDL initialization failed: %s", SDL_GetError());
+   return false;
+  }
+  if(TTF_Init()!=0) {
+   SDL_Log("SDL_ttf initialization failed: %s", TTF_GetError());
+   return false;
+  }
   w=SDL_CreateWindow("ZERO TV",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,sw,sh,SDL_WINDOW_FULLSCREEN_DESKTOP|SDL_WINDOW_ALLOW_HIGHDPI);
-  if(!w) w=SDL_CreateWindow("ZERO TV",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,1280,720,SDL_WINDOW_RESIZABLE);
+  if(!w) {
+   SDL_Log("Fullscreen window failed: %s", SDL_GetError());
+   w=SDL_CreateWindow("ZERO TV",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,1280,720,SDL_WINDOW_RESIZABLE);
+  }
+  if(!w) {
+   SDL_Log("Window creation failed: %s", SDL_GetError());
+   return false;
+  }
   r=SDL_CreateRenderer(w,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
-  if(!r)r=SDL_CreateRenderer(w,-1,SDL_RENDERER_SOFTWARE);
-  if(!r)return false;
+  if(!r) {
+   SDL_Log("Accelerated renderer failed: %s; trying software", SDL_GetError());
+   r=SDL_CreateRenderer(w,-1,SDL_RENDERER_SOFTWARE);
+  }
+  if(!r) {
+   SDL_Log("Renderer creation failed: %s", SDL_GetError());
+   return false;
+  }
   SDL_GetRendererOutputSize(r,&sw,&sh);
   const char* paths[]={"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"};
   for(auto p:paths)if(!font){font=TTF_OpenFont(p,27);small=TTF_OpenFont(p,19);large=TTF_OpenFont(p,52);}
