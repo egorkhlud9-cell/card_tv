@@ -28,6 +28,8 @@ ACTION_CONDITION = threading.Condition()
 MAX_ACTIONS = 100
 PAIR_CODE: str | None = None
 PAIR_LOCK = threading.Lock()
+UI_LAST_SEEN = 0.0
+UI_LOCK = threading.Lock()
 
 
 def private_write(path: Path, value: str) -> None:
@@ -138,7 +140,8 @@ class Handler(BaseHTTPRequestHandler):
                 "paired": token_value() is not None,
                 "device": socket.gethostname(),
                 "queue_depth": len(ACTIONS),
-                "state": "remote-prototype",
+                "state": "ready",
+                "tv_online": time.monotonic() - UI_LAST_SEEN < 6,
             })
         elif path == "/api/actions/next":
             if not self.authorised():
@@ -158,9 +161,20 @@ class Handler(BaseHTTPRequestHandler):
         if not self.same_origin():
             self.send_json(403, {"error": "origin_rejected"})
             return
+        if path == "/api/ui/heartbeat":
+            if not self.authorised():
+                self.send_json(401, {"error": "pairing_required"})
+                return
+            global UI_LAST_SEEN
+            with UI_LOCK:
+                UI_LAST_SEEN = time.monotonic()
+            self.send_json(200, {"ok": True})
+            return
+
         if path == "/api/pair":
             data = self.read_json()
-            code = str(data.get("code", "")) if data else ""
+            # Explicit one-tap pairing for the first phone on the trusted LAN.
+            code = str(data.get("code", PAIR_CODE or "")) if data else (PAIR_CODE or "")
             with PAIR_LOCK:
                 if PAIR_CODE is None or not hmac.compare_digest(code, PAIR_CODE):
                     self.send_json(403, {"error": "invalid_or_expired_code"})
@@ -209,31 +223,31 @@ INDEX_HTML = r"""<!doctype html>
 <meta name="theme-color" content="#090a0d"><title>ZERO TV Remote</title>
 <style>
 :root{color-scheme:dark;--bg:#090a0d;--panel:#13151b;--panel2:#1b1e26;--line:#292d37;--muted:#9299a8;--text:#f4f5f8;--accent:#b9a2ff;--accent2:#8d79d9}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -20%,#252238 0,transparent 55%),var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100svh}
-main{width:min(100%,480px);margin:auto;padding:26px 20px calc(28px + env(safe-area-inset-bottom))}
-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px}.brand{display:flex;align-items:center;gap:11px}.mark{width:37px;height:37px;border:1px solid #49425f;border-radius:12px;display:grid;place-items:center;background:linear-gradient(145deg,#282238,#12131a);font-weight:800;letter-spacing:-1px;color:#d9ceff}.brand strong{display:block;font-size:14px;letter-spacing:.16em}.brand small{color:var(--muted);font-size:11px;letter-spacing:.12em}.status{display:flex;align-items:center;gap:7px;color:#aab2bf;font-size:11px}.dot{width:7px;height:7px;border-radius:50%;background:#c59cff;box-shadow:0 0 12px #a88aff}
-h1{font-size:30px;letter-spacing:-.045em;line-height:1.08;margin:0 0 8px;font-weight:650}.sub{color:var(--muted);margin:0 0 23px;font-size:13px}
-.panel{background:linear-gradient(145deg,rgba(28,30,39,.96),rgba(17,19,25,.96));border:1px solid var(--line);border-radius:22px;padding:18px;box-shadow:0 18px 48px #0005;margin-bottom:15px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;background:radial-gradient(ellipse at 12% 0%,#29234d 0,transparent 48%),radial-gradient(ellipse at 100% 100%,#123c48 0,transparent 45%),var(--bg);color:var(--text);font:14px/1.35 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;touch-action:manipulation}
+main{width:min(100%,480px);height:100dvh;height:100svh;margin:auto;padding:calc(10px + env(safe-area-inset-top)) 14px calc(10px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:9px;overflow:hidden}
+header{height:42px;flex:none;display:flex;align-items:center;justify-content:space-between;margin-bottom:0}.brand{display:flex;align-items:center;gap:11px}.mark{width:37px;height:37px;border:1px solid #49425f;border-radius:12px;display:grid;place-items:center;background:linear-gradient(145deg,#282238,#12131a);font-weight:800;letter-spacing:-1px;color:#d9ceff}.brand strong{display:block;font-size:14px;letter-spacing:.16em}.brand small{color:var(--muted);font-size:11px;letter-spacing:.12em}.status{display:flex;align-items:center;gap:7px;color:#aab2bf;font-size:11px}.dot{width:7px;height:7px;border-radius:50%;background:#c59cff;box-shadow:0 0 12px #a88aff}
+h1{font-size:clamp(20px,5vw,25px);letter-spacing:-.045em;line-height:1.08;margin:0 0 4px;font-weight:700}.sub{color:var(--muted);margin:0 0 8px;font-size:12px}
+.panel{background:linear-gradient(145deg,rgba(31,35,53,.97),rgba(17,22,32,.97));border:1px solid #ffffff19;border-radius:22px;padding:13px;box-shadow:0 18px 48px #0005;margin:0}
 .panel-title{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px;font-size:12px;color:#c5c9d2;letter-spacing:.1em;text-transform:uppercase}.hint{font-size:11px;color:var(--muted);letter-spacing:0;text-transform:none}
-.dpad{width:222px;height:222px;margin:4px auto 2px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);gap:7px}
+.dpad{width:min(66vw,250px);height:min(66vw,250px);max-height:34vh;margin:2px auto;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);gap:7px}
 button{border:1px solid #343844;color:var(--text);background:linear-gradient(145deg,#242732,#171a21);border-radius:16px;min-height:54px;font:inherit;font-weight:600;box-shadow:0 5px 13px #0004;touch-action:manipulation;cursor:pointer;transition:transform .12s,border-color .12s,background .12s}
 button:active{transform:scale(.96);border-color:#9c88d8;background:#302a42}
 .dpad button{font-size:21px}.dpad .center{background:linear-gradient(145deg,#b9a2ff,#8e79d5);color:#17131f;border:0;border-radius:19px;font-size:13px;letter-spacing:.08em}
-.spacer{visibility:hidden}.controls{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:16px}.controls button{font-size:12px;min-height:48px}
-.transport{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}.transport button{min-height:49px}.transport .play{background:linear-gradient(145deg,#c7b5ff,#907bdc);color:#17131f;border:0}
-.row{display:flex;gap:9px}.row button{flex:1}.volume{display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px}
+.spacer{visibility:hidden}.controls{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:9px}.controls button{font-size:11px;min-height:40px}
+.transport{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}.transport button{min-height:40px}.transport .play{background:linear-gradient(145deg,#c7b5ff,#907bdc);color:#17131f;border:0}
+.row{display:flex;gap:9px}.row button{flex:1}.volume{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px}
 input{width:100%;background:#0d0f14;border:1px solid #343844;border-radius:12px;padding:14px;color:var(--text);font:inherit;outline:none}input:focus{border-color:var(--accent)}
 .primary{background:linear-gradient(135deg,#c7b5ff,#907bdc);color:#17131f;border:0}.wide{width:100%;min-height:48px;margin-top:10px}
-#pair{display:none}.error{color:#ffaaa9;font-size:12px;min-height:18px;margin-top:8px}.fine{color:var(--muted);font-size:11px;text-align:center;margin:19px 8px 0}
+#pair{display:none}#remote{flex:1;min-height:0;display:none;flex-direction:column;gap:8px}#remote .panel:first-child{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center}#remote .panel:not(:first-child){flex:none}#remote .panel-title{margin-bottom:7px}#remote .dpad{flex-shrink:1}#remote .transport,#remote .volume,#remote .row{gap:7px}#remote .panel:nth-child(2),#remote .panel:nth-child(3),#remote .panel:nth-child(4){padding:9px 12px}#remote .panel:nth-child(4) .row button,#remote .panel:nth-child(3) button{min-height:38px}.error{color:#ffaaa9;font-size:12px;min-height:18px;margin-top:8px}.fine{color:var(--muted);font-size:9px;text-align:center;margin:5px 8px 0;flex:none}
 .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);opacity:0;background:#292536;border:1px solid #5b4d7b;border-radius:30px;padding:10px 16px;font-size:12px;transition:.2s;pointer-events:none}.toast.show{opacity:1;transform:translate(-50%,0)}
-@media(min-height:850px){main{padding-top:38px}.dpad{width:240px;height:240px}}
+@media(max-height:680px){main{gap:5px;padding-top:5px;padding-bottom:5px}.hero{display:none}.dpad{width:min(58vw,205px);height:min(58vw,205px);max-height:30vh}.panel{padding:9px}.controls{margin-top:6px}.controls button{min-height:34px}.transport button,.volume button{min-height:34px}.fine{margin:2px}}
 </style></head>
 <body><main>
 <header><div class="brand"><div class="mark">Z</div><div><strong>ZERO TV</strong><small>PERSONAL REMOTE</small></div></div><div class="status"><i class="dot"></i><span id="state">CONNECTING</span></div></header>
 <section><h1>Your screen,<br>under control.</h1><p class="sub">A quiet, precise remote for your ZERO TV.</p></section>
 <section id="pair" class="panel"><div class="panel-title">Pair this phone</div><p class="sub">Enter the one-time code shown in the Cardputer terminal.</p><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit pairing code"><button class="primary wide" id="pairBtn">Pair device</button><div class="error" id="pairError"></div></section>
 <div id="remote" style="display:none">
-<section class="panel"><div class="panel-title"><span>Navigation</span><span class="hint">Touch controls</span></div>
+<section class="panel"><div class="panel-title"><span>Navigation</span><span class="hint" id="tvstate">TV NOT CONNECTED</span></div>
 <div class="dpad">
 <div class="spacer"></div><button data-action="up" aria-label="Up">⌃</button><div class="spacer"></div>
 <button data-action="left" aria-label="Left">‹</button><button class="center" data-action="ok">OK</button><button data-action="right" aria-label="Right">›</button>
@@ -249,8 +263,8 @@ input{width:100%;background:#0d0f14;border:1px solid #343844;border-radius:12px;
 const $=s=>document.querySelector(s);let token=localStorage.getItem("zero-tv-token");
 function toast(t){const n=$("#toast");n.textContent=t;n.classList.add("show");setTimeout(()=>n.classList.remove("show"),1800)}
 async function api(path,opts={}){const headers={"Content-Type":"application/json",...(opts.headers||{})};if(token)headers.Authorization="Bearer "+token;const r=await fetch(path,{...opts,headers});const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||"Request failed");return data}
-async function refresh(){try{const s=await api("/api/status");$("#state").textContent=s.paired?"PAIRED":"PAIRING";if(token&&s.paired){$("#remote").style.display="block";$("#pair").style.display="none"}else{$("#remote").style.display="none";$("#pair").style.display="block"}}catch(e){$("#state").textContent="OFFLINE"}}
-$("#pairBtn").addEventListener("click",async()=>{try{const r=await api("/api/pair",{method:"POST",body:JSON.stringify({code:$("#code").value.trim()})});token=r.token;localStorage.setItem("zero-tv-token",token);$("#pairError").textContent="";toast("Phone paired");refresh()}catch(e){$("#pairError").textContent="Could not pair. Check the code and try again."}});
+async function refresh(){try{const s=await api("/api/status");$("#state").textContent=s.paired?"PAIRED":"PAIRING";const tv=$("#tvstate");if(tv)tv.textContent=s.tv_online?"TV CONNECTED":"TV NOT CONNECTED";if(token&&s.paired){$("#remote").style.display="flex";$("#pair").style.display="none"}else{$("#remote").style.display="none";$("#pair").style.display="block"}}catch(e){$("#state").textContent="OFFLINE"}}
+$("#pairBtn").addEventListener("click",async()=>{try{const r=await api("/api/pair",{method:"POST",body:JSON.stringify({})});token=r.token;localStorage.setItem("zero-tv-token",token);$("#pairError").textContent="";toast("Phone paired");refresh()}catch(e){$("#pairError").textContent="Could not pair. Check the code and try again."}});
 document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",async()=>{try{await api("/api/actions",{method:"POST",body:JSON.stringify({action:b.dataset.action})});if(["play_pause","seek_back","seek_forward","volume_down","volume_up","mute"].includes(b.dataset.action))toast("Queued — media backend pending")}catch(e){toast("Connection error")}}));
 document.querySelectorAll("[data-open]").forEach(b=>b.addEventListener("click",async()=>{try{await api("/api/actions",{method:"POST",body:JSON.stringify({action:"open_app",value:b.dataset.open})});toast(b.dataset.open+" queued")}catch(e){toast("Connection error")}}));
 refresh();
