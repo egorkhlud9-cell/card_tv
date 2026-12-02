@@ -5,13 +5,15 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-# A user systemd service does not necessarily inherit the SSH shell's display variables.
-# %t resolves to this user's /run/user/<uid> directory.
+# Force Qt to use the existing Wayland session. DISPLAY is inherited by the
+# user manager on some Raspberry Pi images and can make Qt select the stale X
+# server even when the Wayland socket is available.
 Environment=XDG_RUNTIME_DIR=%t
 Environment=WAYLAND_DISPLAY=wayland-0
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
 Environment=QT_QPA_PLATFORM=wayland
 Environment=QT_ENABLE_HIGHDPI_SCALING=1
+UnsetEnvironment=DISPLAY XAUTHORITY
 WorkingDirectory=%h/card_tv
 ExecStart=/opt/zero-tv/zero-tv
 StandardOutput=journal
