@@ -1,24 +1,40 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QFile>
 #include <QKeyEvent>
 #include <QLinearGradient>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QPainter>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
+#include <QUrlQuery>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QWidget>
+#include <algorithm>
 
 class ZeroTV final : public QWidget {
     int section_ = 0;
     int focus_ = 0;
+    qreal pulse_ = 0.0;
+    bool pulseForward_ = true;
+    bool remoteBusy_ = false;
+    QString notice_ = "ZERO TV READY";
     const QStringList nav_{"Home", "Discover", "Apps", "Library", "Settings"};
     struct Card { QString title, subtitle, tag; QColor color; };
     const QList<Card> cards_{
-        {"Continue watching", "Pick up where you left off", "RESUME", QColor("#244d68")},
+        {"Continue watching", "Resume your last session", "RESUME", QColor("#244d68")},
         {"YouTube", "Videos, music and creators", "APP", QColor("#71302c")},
-        {"Your media", "Play files from this device", "LOCAL", QColor("#2c5548")},
+        {"Your media", "Browse files on this device", "LOCAL", QColor("#2c5548")},
         {"Discover", "Find something worth watching", "EXPLORE", QColor("#4b3b69")}
     };
+    QNetworkAccessManager network_;
+    QTimer pollTimer_;
 
     static void label(QPainter& p, int x, int y, const QString& value, int size,
                       const QColor& color, QFont::Weight weight = QFont::Normal) {
@@ -28,6 +44,90 @@ class ZeroTV final : public QWidget {
         p.setFont(f);
         p.setPen(color);
         p.drawText(x, y, value);
+    }
+
+    QString token() const {
+        QFile f(QStandardPaths::writableLocation(QStandardPaths::HomeLocation)
+                + "/.local/state/zero-tv/remote-token");
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+        return QString::fromUtf8(f.readAll()).trimmed();
+    }
+
+    void notify(const QString& message) {
+        notice_ = message;
+        update();
+    }
+
+    void dispatch(const QString& action, const QString& value = {}) {
+        if (action == "left") section_ = (section_ + nav_.size() - 1) % nav_.size();
+        else if (action == "right") section_ = (section_ + 1) % nav_.size();
+        else if (action == "up") focus_ = (focus_ + cards_.size() - 1) % cards_.size();
+        else if (action == "down") focus_ = (focus_ + 1) % cards_.size();
+        else if (action == "home") { section_ = 0; focus_ = 0; }
+        else if (action == "back") { section_ = 0; notify("BACK"); }
+        else if (action == "ok") openFocused();
+        else if (action == "open_app") {
+            if (value.compare("YouTube", Qt::CaseInsensitive) == 0) {
+                QDesktopServices::openUrl(QUrl("https://www.youtube.com/tv"));
+                notify("OPENING YOUTUBE IN BROWSER");
+            } else if (value.compare("Media", Qt::CaseInsensitive) == 0) {
+                QDesktopServices::openUrl(QUrl::fromLocalFile("/home"));
+                notify("OPENING MEDIA FOLDER");
+            } else {
+                section_ = 2;
+                notify("APP CATALOGUE IS NOT CONNECTED YET");
+            }
+        } else if (action == "volume_up" || action == "volume_down" || action == "mute") {
+            const QString program = QStandardPaths::findExecutable("wpctl");
+            if (program.isEmpty()) { notify("AUDIO CONTROL TOOL NOT FOUND"); return; }
+            QStringList args;
+            if (action == "mute") args = {"set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"};
+            else args = {"set-volume", "@DEFAULT_AUDIO_SINK@", action == "volume_up" ? "5%+" : "5%-"};
+            QProcess::startDetached(program, args);
+            notify("VOLUME UPDATED");
+        } else if (action == "play_pause" || action == "seek_back" || action == "seek_forward") {
+            notify("MEDIA PLAYER BACKEND NOT CONNECTED");
+        } else if (action == "search") {
+            notify("SEARCH IS NOT AVAILABLE YET");
+        }
+        update();
+    }
+
+    void openFocused() {
+        if (focus_ == 1) {
+            QDesktopServices::openUrl(QUrl("https://www.youtube.com/tv"));
+            notify("OPENING YOUTUBE IN BROWSER");
+        } else if (focus_ == 2) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile("/home"));
+            notify("OPENING MEDIA FOLDER");
+        } else if (focus_ == 0) {
+            notify("NOTHING TO RESUME YET");
+        } else {
+            section_ = 1;
+            notify("DISCOVER");
+        }
+    }
+
+    void pollRemote() {
+        if (remoteBusy_) return;
+        const QString bearer = token();
+        if (bearer.isEmpty()) return;
+        QNetworkRequest request(QUrl("http://127.0.0.1:8765/api/actions/next"));
+        request.setRawHeader("Authorization", QByteArray("Bearer ") + bearer.toUtf8());
+        request.setTransferTimeout(24000);
+        remoteBusy_ = true;
+        QNetworkReply* reply = network_.get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+            remoteBusy_ = false;
+            if (reply->error() == QNetworkReply::NoError) {
+                const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+                const QJsonObject root = doc.object();
+                const QJsonObject item = root.value("action").toObject();
+                if (!item.isEmpty()) dispatch(item.value("action").toString(),
+                                               item.value("value").toString());
+            }
+            reply->deleteLater();
+        });
     }
 
 protected:
@@ -43,7 +143,7 @@ protected:
         p.fillRect(0, 0, 1920, 1080, bg);
 
         QLinearGradient glow(320, 250, 1500, 750);
-        glow.setColorAt(0, QColor(35, 63, 101, 105));
+        glow.setColorAt(0, QColor(35, 63, 101, 90 + int(pulse_ * 35)));
         glow.setColorAt(1, QColor(9, 13, 21, 0));
         p.setPen(Qt::NoPen);
         p.setBrush(glow);
@@ -65,11 +165,11 @@ protected:
                   i == section_ ? QColor("#f6f8ff") : QColor("#929daf"),
                   i == section_ ? QFont::DemiBold : QFont::Normal);
         }
-        label(p, 58, 968, "CONNECTED DISPLAY", 14, QColor("#65748a"), QFont::DemiBold);
-        label(p, 58, 1000, "PHILIPS  •  1080p / 60", 16, QColor("#a8b5c9"));
+        label(p, 58, 968, "HDMI DISPLAY", 14, QColor("#65748a"), QFont::DemiBold);
+        label(p, 58, 1000, "1920  /  1080", 16, QColor("#a8b5c9"));
 
         label(p, 360, 82, "YOUR SPACE  /  ZERO TV", 15, QColor("#91a3bd"), QFont::DemiBold);
-        label(p, 360, 174, section_ == 0 ? "Good evening." : nav_[section_] + ".", 54,
+        label(p, 360, 174, section_ == 0 ? "Good to see you." : nav_[section_] + ".", 54,
               QColor("#f8f9fc"), QFont::Bold);
         label(p, 360, 222, "Everything you love, in one place.", 23, QColor("#9caabd"));
         label(p, 1665, 86, QDateTime::currentDateTime().toString("HH:mm"), 42,
@@ -100,26 +200,24 @@ protected:
             label(p, x + 22, cardY + 177, cards_[i].title, 19, QColor("#f5f7fb"), QFont::DemiBold);
             label(p, x + 22, cardY + 207, cards_[i].subtitle, 14, QColor("#9baabd"));
         }
+        p.setPen(QColor("#77869d"));
         label(p, 360, 1030, "←  →  Sections     ↑  ↓  Select     ENTER  Open     ESC  Exit",
               15, QColor("#77869d"));
+        label(p, 1500, 1030, notice_, 13, QColor("#91a3bd"), QFont::DemiBold);
         p.end();
     }
 
     void keyPressEvent(QKeyEvent* e) override {
         switch (e->key()) {
         case Qt::Key_Escape: close(); return;
-        case Qt::Key_Left: section_ = (section_ + nav_.size() - 1) % nav_.size(); break;
-        case Qt::Key_Right: section_ = (section_ + 1) % nav_.size(); break;
-        case Qt::Key_Up: focus_ = (focus_ + cards_.size() - 1) % cards_.size(); break;
-        case Qt::Key_Down: focus_ = (focus_ + 1) % cards_.size(); break;
+        case Qt::Key_Left: dispatch("left"); return;
+        case Qt::Key_Right: dispatch("right"); return;
+        case Qt::Key_Up: dispatch("up"); return;
+        case Qt::Key_Down: dispatch("down"); return;
         case Qt::Key_Return:
-        case Qt::Key_Enter:
-            if (focus_ == 1) QDesktopServices::openUrl(QUrl("https://www.youtube.com/tv"));
-            else if (focus_ == 2) QDesktopServices::openUrl(QUrl::fromLocalFile("/home"));
-            break;
+        case Qt::Key_Enter: dispatch("ok"); return;
         default: QWidget::keyPressEvent(e); return;
         }
-        update();
     }
 
 public:
@@ -129,9 +227,17 @@ public:
         setFocusPolicy(Qt::StrongFocus);
         setAttribute(Qt::WA_OpaquePaintEvent);
         resize(1920, 1080);
-        QTimer* clock = new QTimer(this);
-        connect(clock, &QTimer::timeout, this, QOverload<>::of(&ZeroTV::update));
-        clock->start(30000);
+        pollTimer_.setInterval(500);
+        connect(&pollTimer_, &QTimer::timeout, this, [this]() { pollRemote(); });
+        pollTimer_.start();
+        QTimer* animation = new QTimer(this);
+        connect(animation, &QTimer::timeout, this, [this]() {
+            pulse_ += pulseForward_ ? 0.018 : -0.018;
+            if (pulse_ >= 1.0) pulseForward_ = false;
+            if (pulse_ <= 0.0) pulseForward_ = true;
+            update();
+        });
+        animation->start(50);
     }
 };
 
