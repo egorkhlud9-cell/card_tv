@@ -23,14 +23,23 @@ use separate DRM devices/seats, and the correct input/display route must be veri
 
 ## Rendering decision
 
-Do not assume Chromium, Qt, OpenGL ES or a particular DRM card is available. The next
-hardware-validation pass will compare:
-- SDL2 on the existing Wayland session;
-- a lightweight native DRM/KMS renderer if it can coexist with the existing display setup;
-- the CardputerZero SDK / LVGL stack where its app lifecycle permits HDMI output.
+**Current implementation choice: SDL2 as a native Wayland client under the existing
+labwc compositor.** The device audit confirmed SDL2 runtime/development packages,
+GTK4 and Qt6 libraries, one running labwc process, and two Wayland sockets under
+`/run/user/1000`. The internal SPI panel and HDMI connector are separate DRM cards.
 
-The selected renderer must pass a 1080p30 smoke test and stay within a measured memory budget.
-A polished interface is not worth destabilising the handheld's normal environment.
+SDL2 is the first choice because it can provide a custom, GPU-backed 2D interface
+without introducing a Chromium/Electron shell or a second display server. Qt6 and
+GTK4 remain available as fallback technologies, but their UI stacks are not the
+first choice for a tightly budgeted device. Do not launch a second DRM/KMS master
+or assume that two Wayland sockets mean two independent seats/displays.
+
+Before implementation is considered validated, inspect compositor outputs and
+socket ownership, then build a small SDL2 Wayland probe in GitHub Actions. The
+probe must identify the correct HDMI output, render at the TV's preferred mode,
+keep the internal display usable for the consent prompt, and exit cleanly. The
+selected renderer must pass a 1080p30 smoke test and stay within a measured
+memory budget. A polished interface is not worth destabilising the handheld.
 
 ## Phone remote security
 
