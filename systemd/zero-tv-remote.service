@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/card_tv
-ExecStart=/usr/bin/python3 %h/card_tv/remote/server.py --listen 0.0.0.0 --port 8765
+ExecStart=/usr/bin/python3 %h/card_tv/remote/server.py --listen 0.0.0.0 --port 8876
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
