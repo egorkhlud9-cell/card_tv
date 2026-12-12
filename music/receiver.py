@@ -12,7 +12,7 @@ import time
 
 from gi.repository import GLib
 import blue
-from route import Audio, RUNTIME, displays, hdmi_connected, pick_display, run
+from route import Audio, RUNTIME, displays, hdmi_connected, listing, pick_display, run
 
 HERE = Path(__file__).resolve().parent
 BASE = RUNTIME / "zero-music"
@@ -129,8 +129,7 @@ def serve():
                     bus = blue.system_bus()
                 now = blue.current(blue.objects(bus))
                 clock = time.monotonic()
-                if not now or not (now["playing"] or now["active"] or
-                                   (old and old["device"] == now["device"])):
+                if not now:
                     if live:
                         screen.stop()
                         audio.release()
@@ -193,6 +192,19 @@ def doctor():
             print(" ".join(args), "\n", run(*args))
         except ERRORS as exc:
             print(exc)
+    print("ALSA", read(Path("/proc/asound/cards"), "нет данных"))
+    for eld in Path("/proc/asound").glob("card*/eld*"):
+        try:
+            print(eld, " ".join(line for line in read(eld).splitlines()
+                                 if line.startswith(("monitor_present", "eld_valid", "sad_count"))))
+        except OSError as exc:
+            print(exc)
+    for card in listing("cards"):
+        if card.get("name", "").startswith("alsa_card."):
+            print(card["name"], "active", card.get("active_profile"))
+            profiles = card.get("profiles") or {}
+            if isinstance(profiles, dict):
+                print({k: v.get("available") for k, v in profiles.items()})
     for env, ports in displays():
         print(env["WAYLAND_DISPLAY"], ports)
     tree = blue.objects(blue.system_bus())
@@ -201,7 +213,7 @@ def doctor():
             a = item[blue.ADAPTER]
             print(blue.clean(a.get("Alias")), "Power", a.get("Powered"), "A2DP Sink", blue.has_uuid(a, blue.SINK))
     info = blue.current(tree)
-    print("Поток", ("активен" if info["active"] else "пауза") if info else "нет")
+    print("BlueZ transport", info["active"] if info else "нет", "playing", info["playing"] if info else "нет")
     if STATE.exists():
         print("Выход", json.loads(read(STATE))["output"] or "не найден")
 

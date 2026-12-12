@@ -46,6 +46,25 @@ class PhoneTests(unittest.TestCase):
         blue.command(bus, DEV, "Next")
         self.assertEqual(bus.call_sync.call_args.args[2:4], (blue.CONTROL, "Next"))
 
+    def test_paused_phone_starts_hdmi(self):
+        t = tree()
+        t[DEV+"/sep1/fd0"][blue.TRANSPORT]["State"] = "idle"
+        t[DEV+"/player0"][blue.PLAYER]["Status"] = "paused"
+        env = {"WAYLAND_DISPLAY": "wayland-1"}
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(receiver,
+                STATE=Path(tmp)/"now", HIDDEN=Path(tmp)/"hide", MODE=Path(tmp)/"mode",
+                REOPEN=Path(tmp)/"show"), patch.object(receiver, "Display") as screen, \
+                patch.object(receiver, "Audio") as audio, patch.object(blue, "system_bus"), \
+                patch.object(blue, "objects", return_value=t), patch.object(receiver.signal, "signal"), \
+                patch.object(receiver, "hdmi_connected", return_value=True), \
+                patch.object(receiver, "displays", return_value=[(env, {"HDMI-A-1": True})]), \
+                patch.object(receiver.time, "sleep", side_effect=KeyboardInterrupt):
+            audio.return_value.output = "Cardputer"
+            with self.assertRaises(KeyboardInterrupt):
+                receiver.serve()
+            audio.return_value.apply.assert_called_once_with(True, MAC)
+            screen.return_value.sync.assert_called_once_with(env, True, False)
+
     def test_track(self):
         now = blue.current(tree())
         self.assertEqual(now["title"], "Проверка")

@@ -80,7 +80,8 @@ def hdmi_profile(card):
         profiles = {p["name"]: p for p in profiles if "name" in p}
     valid = [name for name, info in profiles.items()
              if name != "off" and info.get("available") not in (False, "no", "not available")
-             and ("hdmi" in name.lower() or name.lower() in ("hifi", "output:stereo-fallback"))]
+             and ("hdmi" in name.lower() or name.lower() in ("hifi", "output:stereo-fallback")
+                  or (name.startswith("output:") and "stereo" in name.lower()))]
     return max(valid, key=lambda p: (p == "output:hdmi-stereo", "stereo" in p, "extra" not in p),
                default=None)
 
