@@ -101,6 +101,38 @@ def phone_stream(stream, address):
     return not mac or mac[0].replace(":", "_").upper() == address.upper()
 
 
+VC4_NAME = "alsa_output.zero_music.vc4hdmi"
+
+
+def vc4_sink():
+    """Publish the ALSA HDMI PCM independently of the card's ACP profiles."""
+    if not Path("/proc/asound/vc4hdmi").exists() or not hdmi_connected():
+        return None
+    existing = choose_sink(listing("sinks"), True)
+    if existing:
+        return existing
+    run("pw-cli", "create-node", "adapter", """{
+        factory.name = api.alsa.pcm.sink
+        node.name = alsa_output.zero_music.vc4hdmi
+        node.description = "ZERO Music HDMI"
+        media.class = Audio/Sink
+        api.alsa.path = "hdmi:CARD=vc4hdmi,DEV=0"
+        api.alsa.disable-mmap = true
+        audio.format = S16LE
+        audio.rate = 48000
+        audio.channels = 2
+        audio.position = [ FL FR ]
+        priority.session = 100
+        object.linger = true
+    }""")
+    for _ in range(10):
+        time.sleep(.2)
+        sink = choose_sink(listing("sinks"), True)
+        if sink:
+            return sink
+    raise RuntimeError("vc4hdmi PCM did not appear in PipeWire")
+
+
 class Audio:
     def __init__(self):
         self.previous = self.last = self.output = ""
@@ -114,7 +146,8 @@ class Audio:
         target = choose_sink(sinks, True) if want_tv else speaker
         if want_tv and not target and time.monotonic() >= self.next_profile:
             self.next_profile = time.monotonic() + 10
-            for card in listing("cards"):
+            cards = listing("cards")
+            for card in cards:
                 profile = hdmi_profile(card)
                 if profile:
                     pulse("set-card-profile", card["name"], profile)
@@ -126,6 +159,11 @@ class Audio:
                         if target:
                             break
                     break
+            if not target and any("3f902000.hdmi" in c.get("name", "") for c in cards):
+                try:
+                    target = vc4_sink()
+                except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                    print("HDMI PCM:", exc, flush=True)
         if not target:
             target = speaker
         if not target:

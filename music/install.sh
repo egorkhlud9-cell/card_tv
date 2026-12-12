@@ -24,7 +24,7 @@ if [[ -e "$cli" || -L "$cli" ]] && [[ "$(readlink "$cli" || true)" != "$app/rece
     echo "Уже существует другая программа $cli. Файл оставлен без изменений." >&2
     exit 1
 fi
-deps=(bluez pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth pulseaudio-utils
+deps=(bluez pipewire-bin pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth pulseaudio-utils
       python3 python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0 fonts-dejavu-core wlr-randr)
 missing=()
 for pkg in "${deps[@]}"; do

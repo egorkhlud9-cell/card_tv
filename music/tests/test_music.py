@@ -177,6 +177,18 @@ class RouteTests(unittest.TestCase):
         card["profiles"]["pro-audio"]["available"] = False
         self.assertIsNone(route.hdmi_profile(card))
 
+    def test_direct_hdmi(self):
+        sink = dict(index=101, name=route.VC4_NAME)
+        card = dict(name="alsa_card.platform-3f902000.hdmi", active_profile="pro-audio")
+        with patch.object(route, "listing", side_effect=[[SPEAKER], [card], [SPEAKER],
+                          [SPEAKER, sink], [TRANSFER]]), patch.object(route, "run") as run, \
+                patch.object(route, "pulse", return_value=SPEAKER["name"]) as pulse, \
+                patch.object(route, "hdmi_connected", return_value=True), \
+                patch.object(Path, "exists", return_value=True), patch.object(route.time, "sleep"):
+            self.assertEqual(route.Audio().apply(True, MAC), "HDMI")
+            self.assertIn("hdmi:CARD=vc4hdmi,DEV=0", run.call_args.args[-1])
+            pulse.assert_any_call("move-sink-input", "231", route.VC4_NAME)
+
     def test_profile(self):
         card = {"name": "alsa_card.vc4hdmi", "active_profile": "off", "profiles": {
             "off": {}, "output:hdmi-stereo": {"available": "yes"}}}
