@@ -82,6 +82,9 @@ def hdmi_profile(card):
              if name != "off" and info.get("available") not in (False, "no", "not available")
              and ("hdmi" in name.lower() or name.lower() in ("hifi", "output:stereo-fallback")
                   or (name.startswith("output:") and "stereo" in name.lower()))]
+    if not valid and "pro-audio" in profiles and profiles["pro-audio"].get("available") not in (
+            False, "no", "not available"):
+        return "pro-audio"
     return max(valid, key=lambda p: (p == "output:hdmi-stereo", "stereo" in p, "extra" not in p),
                default=None)
 
@@ -116,6 +119,12 @@ class Audio:
                 if profile:
                     pulse("set-card-profile", card["name"], profile)
                     self.activated = card["name"], profile
+                    print("HDMI profile →", card["name"], profile, flush=True)
+                    for _ in range(5):
+                        time.sleep(.15)
+                        target = choose_sink(listing("sinks"), True)
+                        if target:
+                            break
                     break
         if not target:
             target = speaker
