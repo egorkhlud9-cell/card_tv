@@ -178,6 +178,9 @@ class RouteTests(unittest.TestCase):
         self.assertIsNone(route.hdmi_profile(card))
 
     def test_direct_hdmi(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.enterContext(patch.object(route, "RUNTIME", Path(tmp.name)))
         sink = dict(index=101, name=route.VC4_NAME)
         card = dict(name="alsa_card.platform-3f902000.hdmi", active_profile="pro-audio")
         with patch.object(route, "listing", side_effect=[[SPEAKER], [card], [SPEAKER],

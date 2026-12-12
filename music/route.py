@@ -1,5 +1,6 @@
 """Route incoming Bluetooth playback using PipeWire's PulseAudio compatibility API."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -105,6 +106,12 @@ VC4_NAME = "alsa_output.zero_music.vc4hdmi"
 
 
 def vc4_sink():
+    with (RUNTIME / "zero-music-vc4.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _publish_vc4()
+
+
+def _publish_vc4():
     """Publish the ALSA HDMI PCM independently of the card's ACP profiles."""
     if not Path("/proc/asound/vc4hdmi").exists() or not hdmi_connected():
         return None
