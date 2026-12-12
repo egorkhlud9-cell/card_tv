@@ -1,11 +1,13 @@
 #!/usr/bin/python3
-"""GTK3 Wayland player, with a cached Cairo scene and small redraw regions."""
+"""Cairo player with a shared-memory Wayland presenter and GTK fallback."""
 
 import hashlib
 import json
 import math
 from pathlib import Path
 import random
+import subprocess
+import os
 import sys
 import time
 import cairo
@@ -261,110 +263,316 @@ def elapsed(ms):
     return f"{minutes}:{seconds:02d}"
 
 
+def sleeve(c, x, y, size, palette, seed, cover):
+    if cover:
+        try:
+            img = cairo.ImageSurface.create_from_png(cover)
+            c.save()
+            rounded(c,x,y,size,size,size*.046)
+            c.clip()
+            c.translate(x,y)
+            c.scale(size/img.get_width(),size/img.get_height())
+            c.set_source_surface(img)
+            c.paint()
+            c.restore()
+            return
+        except (cairo.Error,OSError):
+            pass
+    artwork(c,x,y,size,palette,seed)
+
+
+def vinyl(c,x,y,r,accent):
+    c.save()
+    c.translate(x,y)
+    ink(c,"030409",.86)
+    disc(c,0,9,r+2)
+    g = cairo.LinearGradient(-.7*r,-r,.36*r,r)
+    for t,col in [(0,"080911"),(.34,"161622"),(.51,"090913"),(.65,"343648"),
+                  (.71,"161620"),(.83,"07080E"),(.97,"202130"),(1,"14151F")]:
+        g.add_color_stop_rgb(t,*rgb(col))
+    c.set_source(g)
+    disc(c,0,0,r)
+    for n in range(35):
+        ink(c,WHITE if n%4 else accent,.13 if n%5 else .22)
+        c.arc(0,0,r-4-3.1*n,0,math.tau)
+        c.set_line_width(.75)
+        c.stroke()
+    ink(c,accent,.4)
+    c.arc(0,0,r,-1,1.3)
+    c.set_line_width(1)
+    c.stroke()
+    c.restore()
+
+
+def wrap_title(c, text, width):
+    c.select_font_face("DejaVu Sans",cairo.FONT_SLANT_NORMAL,cairo.FONT_WEIGHT_BOLD)
+    c.set_font_size(43)
+    if c.text_extents(text).x_advance<=width:
+        return [text]
+    for i in range(len(text),0,-1):
+        if c.text_extents(text[:i]).x_advance<=width:
+            break
+    br=text.rfind(" ",0,i+1)
+    if br < i*.54:
+        br=i
+    return [text[:br],text[br:].lstrip()]
+
+
+def caption(c, text, x,y, color, size=14, tracking=2):
+    for letter in text:
+        x += label(c,letter,x,y,size,color,bold=True)+tracking
+
+
 class Scene:
-    def __init__(self, data, w, h):
-        self.small = w <= 540 or h < 300
-        self.w, self.h = w, h
-        self.scale = min(w/320, h/170) if self.small else min(w/1280, h/720)
-        self.dx = (w-(320 if self.small else 1280)*self.scale)/2
-        self.dy = (h-(170 if self.small else 720)*self.scale)/2
-        self.controls = (228, 140, .48) if self.small else (880, 552, 1)
-        key = "|".join(data[k] for k in ("title", "artist", "album"))
-        seed = int.from_bytes(hashlib.sha256(key.encode()).digest()[:4])
-        palette = THEMES[seed % len(THEMES)]
-        self.accent = palette[-1]
-        self.bg = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h)
-        c = cairo.Context(self.bg)
-        gradient(c, 0, h, [(0, "10111D"), (1, "07080F")])
+    def __init__(self,data,w,h):
+        self.small = w<=540 or h<300
+        self.w,self.h=w,h
+        self.scale=min(w/320,h/170) if self.small else min(w/1280,h/720)
+        self.dx=(w-(320 if self.small else 1280)*self.scale)/2
+        self.dy=(h-(170 if self.small else 720)*self.scale)/2
+        self.controls=(224,139,.47) if self.small else (896,562,1.02)
+        key="|".join(data[k] for k in ("title","artist","album"))
+        seed=int.from_bytes(hashlib.sha256(key.encode()).digest()[:4])
+        palette=THEMES[seed%len(THEMES)]
+        self.accent=palette[-1]
+        self.bg=cairo.ImageSurface(cairo.FORMAT_RGB24,w,h)
+        c=cairo.Context(self.bg)
+        gradient(c,0,h,[(0,"11111C"),(1,"06070C")])
         c.paint()
         self.transform(c)
-        c.set_antialias(cairo.ANTIALIAS_BEST)
+        c.save()
         if self.small:
-            c.scale(.25, .25)
-        glow(c, 226, 290, 692, palette[1], .45)
-        glow(c, 188, 590, 488, palette[2], .16)
-        glow(c, 1170, 23, 535, palette[1], .14)
+            c.scale(.25,.25)
+        glow(c,200,270,640,palette[1],.60)
+        glow(c,210,542,434,palette[2],.18)
+        glow(c,1150,40,690,palette[1],.19)
+        c.restore()
+        title=data["title"] or "Bluetooth"
+        artist=data["artist"] or (data["phone"] if not data["title"] else "")
+        output=data.get("output") or "Аудио"
+        tv=output=="HDMI"
         if self.small:
-            c.scale(4, 4)
-        title = data["title"] or "Bluetooth"
-        artist = data["artist"] or (data["phone"] if not data["title"] else "")
-        output = data.get("output") or "Аудио"
-        tv = output == "HDMI"
-        if self.small:
-            brand(c, 13, 15, .525, self.accent)
-            n = label(c, output, 309, 19, 10, SOFT, 69, True, "right")
-            device(c, 300-n, 15, .43, tv, self.accent)
-            bluetooth(c, 150, 15, .49, self.accent)
-            label(c, data["phone"], 159, 19, 10, SOFT, 72)
-            artwork(c, 11, 42, 114, palette, seed)
-            label(c, title, 139, 65, 17, WHITE, 170, True, minimum=12)
-            label(c, artist, 139, 84, 12, SOFT, 170, minimum=10)
+            brand(c,12,16,.51,self.accent)
+            n=label(c,output,309,20,10,SOFT,68,True,"right")
+            device(c,299-n,16,.44,tv,self.accent)
+            bluetooth(c,131,16,.49,self.accent)
+            label(c,data["phone"],140,20,10,SOFT,91)
+            sleeve(c,11,43,112,palette,seed,data.get("cover"))
+            label(c,title,136,59,17,WHITE,174,True,minimum=12)
+            label(c,artist,136,77,12,SOFT,174,minimum=10)
         else:
-            brand(c, 74, 65, 1, self.accent)
-            n = label(c, output, 1207, 72, 18, WHITE, 178, True, "right")
-            device(c, 1184-n, 65, .93, tv, self.accent)
-            ink(c, MUTED, .45)
-            line(c, [(1143-n, 53), (1143-n, 77)], 1)
-            n2 = label(c, data["phone"], 1113-n, 72, 18, SOFT, 280, align="right")
-            bluetooth(c, 1093-n-n2, 65, .88, self.accent)
-            for i in range(15, 0, -1):
-                ink(c, "03040B", .037)
-                rounded(c, 92-i*1.7, 170-i, 436+i*3.4, 436+i*3.3, 21+2*i)
+            brand(c,66,59,1,self.accent)
+            n=label(c,output,1210,66,18,WHITE,172,True,"right")
+            device(c,1185-n,59,.9,tv,self.accent)
+            ink(c,MUTED,.46)
+            line(c,[(1148-n,48),(1148-n,70)],1)
+            n2=label(c,data["phone"],1119-n,66,18,SOFT,286,align="right")
+            bluetooth(c,1098-n-n2,59,.85,self.accent)
+            ink(c,WHITE,.095)
+            line(c,[(66,110),(1212,110)],1)
+            vinyl(c,350,368,206,self.accent)
+            for i in range(9,0,-1):
+                ink(c,"030409",.065)
+                rounded(c,83-i*1.8,161-i,430+i*3.6,430+i*3.6,20+i*2)
                 c.fill()
-            artwork(c, 92, 161, 436, palette, seed)
-            label(c, title, 605, 301, 56, WHITE, 573, True, minimum=34)
-            label(c, artist, 607, 351, 29, SOFT, 571, minimum=21)
-            if data["album"] and data["album"] != title:
-                label(c, data["album"], 608, 389, 19, MUTED, 567)
-        buttons(c, *self.controls, data["playing"], bool(data["control"]))
-        self.track = (139, 99, 170, 3, 9) if self.small else (609, 444, 550, 5, 17)
-        self.badge = (140, 38, .50) if self.small else (610, 207, 1.0)
-        self.regions = ([(136, 28, 172, 18), (134, 92, 180, 31)] if self.small else
-                        [(600, 183, 370, 48), (596, 427, 578, 67)])
+            sleeve(c,83,153,430,palette,seed,data.get("cover"))
+            lines=wrap_title(c,title,561)
+            if len(lines)==1:
+                label(c,title,614,275,56,WHITE,562,True,minimum=41)
+            else:
+                for i,t in enumerate(lines):
+                    label(c,t,614,234+46*i,43,WHITE,562,True,minimum=35)
+            label(c,artist,617,326,29,SOFT,558,minimum=22)
+            album=data["album"]
+            if album and album!=title:
+                label(c,album,619,359,18,MUTED,556)
+            ink(c,WHITE,.095)
+            line(c,[(66,637),(1212,637)],1)
+            ink(c,self.accent)
+            disc(c,75,677,4)
+            label(c,"Bluetooth Audio",90,683,16,SOFT)
+            if data.get("codec"):
+                label(c,data["codec"].upper(),252,683,16,WHITE,86,True)
+            if data.get("rate"):
+                label(c,f"{data['rate']/1000:g} кГц",338,683,16,SOFT)
+            label(c,"←   →    Трек",749,683,15,MUTED)
+            label(c,"Пробел    Пауза",897,683,15,MUTED)
+            label(c,"↑   ↓    Громкость",1068,683,15,MUTED)
+        buttons(c,*self.controls,data["playing"],bool(data["control"]))
+        self.track=(137,100,170,2.4,9) if self.small else (620,447,552,4.2,17)
+        self.badge=(136,37,.48) if self.small else (620,166,1)
+        self.regions=([(133,28,178,17),(131,79,183,41)] if self.small else
+                      [(611,147,366,41),(607,375,579,116)])
+        self.dirty=[(int(self.dx+x*self.scale),int(self.dy+y*self.scale),
+                     math.ceil(a*self.scale)+2,math.ceil(b*self.scale)+2)
+                    for x,y,a,b in self.regions]
 
-    def transform(self, c):
-        c.translate(self.dx, self.dy)
-        c.scale(self.scale, self.scale)
+    def transform(self,c):
+        c.translate(self.dx,self.dy)
+        c.scale(self.scale,self.scale)
 
-    def paint(self, c, data, now):
+    def paint(self,c,data,now,levels=None,quiet=False):
         c.save()
-        c.set_source_surface(self.bg, 0, 0)
+        c.set_source_surface(self.bg,0,0)
         c.paint()
         self.transform(c)
-        x, y, k = self.badge
+        x,y,k=self.badge
         c.save()
-        c.translate(x, y)
-        c.scale(k, k)
-        ink(c, self.accent)
+        c.translate(x,y)
+        c.scale(k,k)
+        ink(c,self.accent)
+        energy=levels[-5:] if levels and not quiet and data["playing"] else None
         for i in range(5):
-            h = (6+15*(.5+.5*math.sin(5.5*now+2.3*i))) if data["playing"] else 5
-            line(c, [(3+i*6, -h/2), (3+i*6, h/2)], 3.2)
-        label(c, "СЕЙЧАС ИГРАЕТ" if data["playing"] else "НА ПАУЗЕ", 43, 6, 16, self.accent, bold=True)
+            h=(4+energy[i]*.09 if energy else (8,17,22,12,17)[i]) if data["playing"] else 5
+            line(c,[(3+i*6,-h/2),(3+i*6,h/2)],3.3)
+        caption(c,"СЕЙЧАС ИГРАЕТ" if data["playing"] else "НА ПАУЗЕ",43,6,self.accent,16,1.45)
         c.restore()
-        x, y, width, thickness, size = self.track
-        duration = data["duration"]
-        pos = data["anchor"] + (max(0, now-data["since"])*1000 if data["playing"] else 0)
-        ink(c, WHITE, .19)
-        line(c, [(x, y), (x+width, y)], thickness)
-        ink(c, self.accent)
+        x,y,width,thickness,size=self.track
+        duration=data["duration"]
+        pos=data["anchor"]+(max(0,now-data["since"])*1000 if data["playing"] else 0)
+        # 48 recent stereo peaks. No synthetic beats or local microphone input.
+        if levels and not quiet and data["playing"]:
+            cy,amp,stroke=(89,6,1.65) if self.small else (407,24,4)
+            for i,peak in enumerate(levels):
+                a=(i+.5)/len(levels)
+                px=x+width*a
+                ink(c,self.accent,.24+.73*a)
+                rad=.4+(peak/255)*amp
+                line(c,[(px,cy-rad),(px,cy+rad)],stroke)
+        ink(c,WHITE,.19)
+        line(c,[(x,y),(x+width,y)],thickness)
+        ink(c,self.accent)
         if duration and data.get("position") is not None:
-            pos = min(duration, pos)
-            end = x+width*pos/duration
-            line(c, [(x, y), (end, y)], thickness)
-            disc(c, end, y, thickness*1.05)
-            label(c, elapsed(pos), x, y+size*1.85, size, SOFT)
-            label(c, elapsed(duration), x+width, y+size*1.85, size, MUTED, align="right")
+            pos=min(duration,pos)
+            end=x+width*pos/duration
+            line(c,[(x,y),(end,y)],thickness)
+            disc(c,end,y,thickness*1.34)
+            label(c,elapsed(pos),x,y+size*1.85,size,SOFT)
+            label(c,elapsed(duration),x+width,y+size*1.85,size,MUTED,align="right")
         else:
-            label(c, "Bluetooth Audio", x, y+size*1.85, size, SOFT)
+            label(c,"Bluetooth Audio",x,y+size*1.85,size,SOFT)
         c.restore()
 
-    def hit(self, px, py, playing):
-        cx, cy, k = self.controls
-        x, y = ((px-self.dx)/self.scale-cx)/k, ((py-self.dy)/self.scale-cy)/k
-        for offset, action in [(-108, "Previous"), (0, "Pause" if playing else "Play"), (108, "Next")]:
-            if abs(x-offset) < 48 and abs(y) < 45:
+    def hit(self,px,py,playing):
+        cx,cy,k=self.controls
+        x,y=((px-self.dx)/self.scale-cx)/k,((py-self.dy)/self.scale-cy)/k
+        for offset,action in [(-108,"Previous"),(0,"Pause" if playing else "Play"),(108,"Next")]:
+            if abs(x-offset)<48 and abs(y)<45:
                 return action
         return None
+
+
+def state_key(data):
+    return tuple(data.get(k) for k in ("title","artist","album","phone","output","playing",
+                                       "control","codec","rate","cover"))
+
+
+def action(data,which):
+    if not which:
+        return
+    from gi.repository import GLib
+    import blue
+    from route import pulse
+    try:
+        if which in ("Up","Down","Mute"):
+            if which=="Mute":
+                pulse("set-sink-mute","@DEFAULT_SINK@","toggle")
+            else:
+                import re
+                raw=pulse("get-sink-volume","@DEFAULT_SINK@")
+                m=re.search(r"(\d+)%",raw)
+                if m:
+                    vol=max(0,min(100,int(m[1])+(4 if which=="Up" else -4)))
+                    pulse("set-sink-volume","@DEFAULT_SINK@",f"{vol}%")
+        elif data["control"]:
+            blue.command(blue.system_bus(),data["control"],which)
+    except (GLib.Error,OSError,RuntimeError,subprocess.TimeoutExpired) as exc:
+        print("Controls:",exc,flush=True)
+
+
+def native(statefile,tv):
+    import ctypes as ct
+    import bridge
+    import covers
+    lib=ct.CDLL(str(Path(__file__).with_name("screen.so")))
+    dims=(ct.c_int*2)()
+    lib.zm_pixels.restype=ct.c_void_p
+    lib.zm_present.restype=None
+    if lib.zm_start(int(tv),dims):
+        return 12
+    w,h=dims
+    buffers=[]
+    for i in range(2):
+        mem=(ct.c_ubyte*(w*h*4)).from_address(lib.zm_pixels(i))
+        buffers.append(cairo.ImageSurface.create_for_data(mem,cairo.FORMAT_RGB24,w,h,w*4))
+    versions=[0,0]
+    generation=0
+    loader=covers.Loader(statefile)
+    scene=data=previous=None
+    last_stamp=last_tick=next_check=0
+    quiet=False
+    flag=bridge.CONFIG/"quiet"
+    while True:
+        event=lib.zm_wait(max(0,min(250,int((last_tick+.20-time.monotonic())*1000))) if scene else 0)
+        if event<0:
+            return 0 if event==-1 else 3
+        if data and event:
+            if event==7:
+                bridge.CONFIG.mkdir(exist_ok=True,parents=True)
+                if flag.exists():
+                    flag.unlink()
+                else:
+                    flag.touch()
+                next_check=0
+            elif event==8 and scene:
+                action(data,scene.hit(lib.zm_x(),lib.zm_y(),data["playing"]))
+            else:
+                action(data,{1:"Pause" if data["playing"] else "Play",2:"Previous",3:"Next",
+                             4:"Up",5:"Down",6:"Mute"}.get(event))
+        now=time.monotonic()
+        if scene and now-last_tick<.195:
+            continue
+        last_tick=now
+        if now>=next_check:
+            next_check=now+.35
+            stamp=statefile.stat().st_mtime_ns
+            if stamp!=last_stamp:
+                data=json.loads(statefile.read_text())
+                last_stamp=stamp
+            data["cover"]=loader.poll(data,now)
+            quiet=flag.exists()
+        key=state_key(data)
+        if not scene or key!=previous:
+            scene=None
+            scene=Scene(data,w,h)
+            previous=key
+            generation+=1
+            last_paint=None
+        levels=None
+        if data.get("buffered") and data["playing"] and not quiet:
+            sample=bridge.meter()
+            if sample:
+                levels=sample["levels"]
+        tick=int(now) if data["playing"] and data["duration"] else 0
+        signature=(levels,tick,quiet,data["anchor"])
+        if signature==last_paint:
+            continue
+        index=lib.zm_free()
+        if index<0:
+            continue
+        layer=buffers[index]
+        ctx=cairo.Context(layer)
+        full=versions[index]!=generation
+        if not full:
+            for region in scene.dirty:
+                ctx.rectangle(*region)
+            ctx.clip()
+        scene.paint(ctx,data,now,levels,quiet)
+        layer.flush()
+        regions=[v for area in scene.dirty for v in area]
+        lib.zm_present(index,(ct.c_int*len(regions))(*regions),0 if full else len(scene.dirty))
+        versions[index]=generation
+        last_paint=signature
 
 
 def show(statefile, tv):
@@ -405,7 +613,7 @@ def show(statefile, tv):
                 stamp = statefile.stat().st_mtime_ns
                 if stamp != changed:
                     new = json.loads(statefile.read_text())
-                    if any(data.get(k) != v for k, v in new.items() if k not in ("position", "since", "anchor")):
+                    if state_key(data)!=state_key(new):
                         scene = None
                     data, changed = new, stamp
                     area.queue_draw()
@@ -415,7 +623,7 @@ def show(statefile, tv):
                 return False
         if scene and data["playing"]:
             for index, (x, y, w, h) in enumerate(scene.regions):
-                if index == 1 and tick_count % 4:
+                if index == 0 or tick_count % 3:
                     continue
                 area.queue_draw_area(int(scene.dx+x*scene.scale), int(scene.dy+y*scene.scale),
                                      math.ceil(w*scene.scale)+1, math.ceil(h*scene.scale)+1)
@@ -466,10 +674,21 @@ def show(statefile, tv):
     window.get_screen().connect("monitors-changed", fullscreen)
     fullscreen()
     window.show_all()
-    GLib.timeout_add(125, tick)
+    GLib.timeout_add(340, tick)
     Gtk.main()
     return int(retry)
 
 
 if __name__ == "__main__":
-    sys.exit(show(Path(sys.argv[1]), sys.argv[2] == "tv"))
+    path,tv=Path(sys.argv[1]),sys.argv[2]=="tv"
+    os.nice(10)
+    if not os.environ.get("ZERO_USE_GTK") and Path(__file__).with_name("screen.so").exists():
+        try:
+            rc=native(path,tv)
+            if rc!=12:
+                sys.exit(rc)
+        except (OSError,ValueError,cairo.Error) as exc:
+            print("Wayland:",exc,flush=True)
+        os.environ["ZERO_USE_GTK"]="1"
+        os.execv(sys.executable,[sys.executable,"-B",*sys.argv])
+    sys.exit(show(path,tv))

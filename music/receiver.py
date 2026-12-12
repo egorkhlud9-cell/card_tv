@@ -10,7 +10,8 @@ import subprocess
 import sys
 import time
 
-from gi.repository import GLib
+from gi.repository import GLib, Gio
+import bridge
 import blue
 from route import Audio, RUNTIME, displays, hdmi_connected, listing, pick_display, run
 
@@ -66,6 +67,7 @@ class Display:
         self.proc = None
         self.key = None
         self.retry = 0
+        self.failures = 0
 
     def stop(self):
         if self.proc and self.proc.poll() is None:
@@ -84,12 +86,15 @@ class Display:
                 HIDDEN.touch()
             else:
                 print("Player closed, checking Wayland again.", flush=True)
-                self.retry = time.monotonic() + 4
+                if self.proc.returncode == 3:
+                    self.retry = time.monotonic() + .6
+                else:
+                    self.failures += 1
+                    self.retry = time.monotonic() + 2
             self.proc = None
         if force:
             HIDDEN.unlink(missing_ok=True)
             self.retry = 0
-            self.stop()
         if not env or HIDDEN.exists():
             self.stop()
             return
@@ -100,9 +105,55 @@ class Display:
             return
         self.stop()
         self.key = key
+        if self.failures>=2:
+            env=dict(env,ZERO_USE_GTK="1")
         print("Player →", key[0], "TV" if tv else "LCD", flush=True)
-        self.proc = subprocess.Popen([sys.executable, str(HERE / "view.py"), str(STATE),
+        self.proc = subprocess.Popen([sys.executable, "-B", str(HERE / "view.py"), str(STATE),
                                       "tv" if tv else "lcd"], env=env)
+
+
+class Watch:
+    """Coalesce D-Bus events. A full snapshot also heals missed events."""
+    def __init__(self, bus, buffered):
+        self.buffered = buffered
+        self.until = 0.0
+        self.now = self.pcm = None
+        self.context = GLib.MainContext.default()
+        self.pending = False
+        for service in (("org.bluez", bridge.SERVICE) if buffered else ("org.bluez",)):
+            for interface in (blue.PROPS, "org.freedesktop.DBus.ObjectManager"):
+                bus.signal_subscribe(service, interface, None, None, None, Gio.DBusSignalFlags.NONE,
+                                     self.changed, None)
+
+    def changed(self, bus, sender, path, iface, name, params, extra):
+        if name == "PropertiesChanged":
+            kind, keys, removed = params.unpack()
+            if kind not in (blue.DEVICE,blue.CONTROL,blue.PLAYER,blue.TRANSPORT,bridge.PCM):
+                return
+            if kind == blue.DEVICE and not (set(keys) & {"Connected","Alias","UUIDs"}) and not removed:
+                return
+            if kind == blue.PLAYER and list(keys)==["Position"] and not removed:
+                if self.now and self.now["control"] == path:
+                    self.now = dict(self.now,position=blue.ms(keys["Position"]))
+                return
+            if kind == blue.TRANSPORT and "State" not in keys and not removed:
+                return
+        self.pending = True
+
+    def snapshot(self, bus, now):
+        for _ in range(64):
+            if not self.context.pending():
+                break
+            self.context.iteration(False)
+        if self.pending or now >= self.until:
+            self.pending = False
+            self.until = 0
+            tree = blue.objects(bus)
+            streams = bridge.sources(bridge.pcm_objects(bus)) if self.buffered else {}
+            self.now = bridge.merge(tree,streams)
+            self.pcm = streams.get(self.now["device"]) if self.now else None
+            self.until = now+(2 if self.now and self.buffered and not self.pcm else 12)
+        return (self.now.copy() if self.now else None), self.pcm
 
 
 def serve():
@@ -114,7 +165,9 @@ def serve():
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, stop)
-    screen, audio = Display(), Audio()
+    screen, audio, player = Display(), Audio(), bridge.Player()
+    buffered = bridge.ENABLED.exists()
+    print("ZERO Music 2 ·", "BlueALSA + PCM" if buffered else "PipeWire", flush=True)
     bus = old = last_check = None
     options = []
     next_audio = next_display = 0
@@ -127,10 +180,12 @@ def serve():
             try:
                 if bus is None or bus.is_closed():
                     bus = blue.system_bus()
-                now = blue.current(blue.objects(bus))
+                    watch = Watch(bus, buffered)
                 clock = time.monotonic()
+                now, pcm = watch.snapshot(bus, clock)
                 if not now:
                     if live:
+                        player.stop()
                         screen.stop()
                         audio.release()
                         STATE.unlink(missing_ok=True)
@@ -138,7 +193,7 @@ def serve():
                         old = last_check = None
                         live = False
                         next_display = next_audio = 0
-                    time.sleep(1.7)
+                    time.sleep(.8)
                     continue
                 live = True
                 mode = read(MODE, "auto")
@@ -148,9 +203,10 @@ def serve():
                     REOPEN.unlink(missing_ok=True)
                 check = (mode, plugged, now["device"], now["active"], now["playing"])
                 changed = check != last_check
-                if changed or force or clock >= next_display:
+                display_change = not last_check or check[:2] != last_check[:2]
+                if display_change or force or clock >= next_display:
                     options = displays()
-                    next_display = clock + (4 if options else 2)
+                    next_display = clock + (2 if display_change or not options else 20)
                 tv = television(mode, plugged, options)
                 if old and old["tv"] != tv:
                     changed = True
@@ -158,26 +214,34 @@ def serve():
                     try:
                         output = audio.apply(tv, now["device"].split("dev_")[-1])
                         waiting = not output or (tv and output != "HDMI")
-                        next_audio = clock + (2 if waiting or changed else 9)
+                        next_audio = clock + (2 if waiting or changed else 30)
                     except ERRORS as exc:
                         if last_error != str(exc):
                             print("PipeWire:", exc, flush=True)
                             last_error = str(exc)
                         next_audio = clock + 3
-                now.update(output=audio.output, tv=tv)
+                ready = player.sync(bus, pcm, audio.sink) if buffered else False
+                now.update(output=audio.output, tv=tv, buffered=ready,
+                           codec=pcm["codec"] if pcm else "", rate=pcm["rate"] if pcm else 0)
+                if buffered and not ready and now["playing"] and last_error != "no PCM":
+                    print("Waiting for BlueALSA music stream. Check zero-music doctor.", flush=True)
+                    last_error = "no PCM"
+                if ready and last_error == "no PCM":
+                    last_error = None
                 stamp(now, old, clock)
                 if now != old or not STATE.exists():
                     write(STATE, json.dumps(now, ensure_ascii=False))
                 old = now
                 last_check = check
                 screen.sync(pick_display(options, tv), tv, force)
-                time.sleep(1.0)
+                time.sleep(.40)
             except ERRORS as exc:
                 if last_error != str(exc):
                     print("Receiver:", exc, flush=True)
                     last_error = str(exc)
                 time.sleep(2)
     finally:
+        player.stop()
         screen.stop()
         audio.release()
         STATE.unlink(missing_ok=True)
@@ -207,12 +271,26 @@ def doctor():
                 print({k: v.get("available") for k, v in profiles.items()})
     for env, ports in displays():
         print(env["WAYLAND_DISPLAY"], ports)
-    tree = blue.objects(blue.system_bus())
+    bus = blue.system_bus()
+    tree = blue.objects(bus)
+    streams = {}
+    print("Приём", "BlueALSA + PCM" if bridge.ENABLED.exists() else "PipeWire")
+    if bridge.ENABLED.exists():
+        streams = bridge.sources(bridge.pcm_objects(bus))
+        for pcm in streams.values():
+            print("A2DP",pcm["codec"],pcm["rate"],"Hz",pcm["channels"],"ch",hex(pcm["fmt"]),
+                  "running",pcm["running"])
+        stats = bridge.meter()
+        if stats:
+            print("Буфер",stats["queue"],"мс · цель",bridge.buffer_ms(),"мс · опустошений",
+                  stats["empty"],"· потеряно при переполнении",stats["overflow"],"· срезано",stats["trimmed"])
+        else:
+            print("Нет данных от zero-pcm")
     for item in tree.values():
         if blue.ADAPTER in item:
             a = item[blue.ADAPTER]
             print(blue.clean(a.get("Alias")), "Power", a.get("Powered"), "A2DP Sink", blue.has_uuid(a, blue.SINK))
-    info = blue.current(tree)
+    info = bridge.merge(tree, streams)
     print("BlueZ transport", info["active"] if info else "нет", "playing", info["playing"] if info else "нет")
     if STATE.exists():
         print("Выход", json.loads(read(STATE))["output"] or "не найден")
@@ -222,11 +300,26 @@ def main():
     parser = argparse.ArgumentParser(prog="zero-music")
     parser.add_argument("action", nargs="?", default="doctor", choices=[
         "serve", "pair", "doctor", "auto", "local", "hdmi", "show", "hide",
-        "play", "pause", "previous", "next", "check-sink"])
+        "play", "pause", "previous", "next", "check-sink", "covers-on", "covers-off",
+        "smooth", "standard", "buffered", "pipewire", "restore", "quiet", "visual"])
     action = parser.parse_args().action
     BASE.mkdir(mode=0o700, exist_ok=True)
     if action == "serve":
         serve()
+    elif action in ("buffered", "pipewire", "restore"):
+        return subprocess.call(["/bin/bash",str(HERE/"engine.sh"),action])
+    elif action in ("smooth","standard"):
+        bridge.CONFIG.mkdir(parents=True,exist_ok=True)
+        write(bridge.CONFIG/"buffer-ms","340" if action=="smooth" else "240")
+        print("При следующем подключении",bridge.buffer_ms(),"мс")
+    elif action in ("quiet","visual","covers-on","covers-off"):
+        bridge.CONFIG.mkdir(parents=True, exist_ok=True)
+        flag = bridge.CONFIG/("quiet" if action in ("quiet","visual") else "online-covers")
+        if action in ("quiet","covers-on"):
+            flag.touch()
+        else:
+            flag.unlink(missing_ok=True)
+        print("ZERO Music",action)
     elif action == "pair":
         blue.pair(blue.system_bus())
     elif action == "check-sink":
@@ -236,7 +329,6 @@ def main():
         doctor()
     elif action in ("auto", "local", "hdmi"):
         write(MODE, action)
-        REOPEN.touch()
         print("Режим", action)
     elif action == "hide":
         REOPEN.unlink(missing_ok=True)
@@ -245,7 +337,7 @@ def main():
         REOPEN.touch()
     else:
         bus = blue.system_bus()
-        now = blue.current(blue.objects(bus))
+        now = bridge.merge(blue.objects(bus), bridge.sources(bridge.pcm_objects(bus)) if bridge.ENABLED.exists() else {})
         if not now or not now["control"]:
             raise RuntimeError("Телефон не предоставил управление через AVRCP.")
         blue.command(bus, now["control"], action.capitalize())

@@ -24,7 +24,8 @@ if [[ -e "$cli" || -L "$cli" ]] && [[ "$(readlink "$cli" || true)" != "$app/rece
     echo "Уже существует другая программа $cli. Файл оставлен без изменений." >&2
     exit 1
 fi
-deps=(bluez pipewire-bin pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth pulseaudio-utils
+deps=(gcc libc6-dev libpulse-dev libwayland-dev libwayland-bin wayland-protocols python3-pil
+      bluez pipewire-bin pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth pulseaudio-utils
       python3 python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0 fonts-dejavu-core wlr-randr)
 missing=()
 for pkg in "${deps[@]}"; do
@@ -36,13 +37,17 @@ if (( ${#missing[@]} )); then
     sudo apt-get update || echo "Часть индексов недоступна, пробую локальный кэш APT."
     sudo apt-get install -y --no-install-recommends --no-remove "${missing[@]}"
 fi
+native=$(mktemp -d)
+trap 'rm -rf -- "$native"' EXIT
+echo "Сборка ZERO Music 2"
+bash "$src/build.sh" "$native"
 /usr/bin/python3 -B - "$src" <<'PY'
 import gi, sys
 gi.require_version("Gtk", "3.0")
 gi.require_foreign("cairo")
 from gi.repository import Gio, Gtk
 sys.path.insert(0, sys.argv[1])
-import receiver, view, route, blue
+import receiver, view, route, blue, bridge, covers
 PY
 if ! systemctl is-enabled --quiet bluetooth.service || ! systemctl is-active --quiet bluetooth.service; then
     sudo systemctl enable --now bluetooth.service
@@ -58,11 +63,18 @@ install -d "$app" "$HOME/.local/bin" "$(dirname "$unit")"
 if systemctl --user is-active --quiet zero-music.service; then
     systemctl --user stop zero-music.service
 fi
-install -m 0644 "$src"/{blue,route,view}.py "$app/"
+install -m 0644 "$src"/{blue,route,view,bridge,covers}.py "$app/"
+install -m 0755 "$native"/{zero-pcm,screen.so} "$src/engine.sh" "$app/"
+mkdir -p "$app/covers"
 install -m 0755 "$src/receiver.py" "$app/receiver.py"
 ln -sfn "$app/receiver.py" "$cli"
 install -m 0644 "$src/zero-music.service" "$unit"
 
+systemctl --user daemon-reload
+if [[ "${1:-}" == "--stable" ]]; then
+    "$cli" auto
+    bash "$app/engine.sh" buffered
+fi
 wait_for_sink() {
     local i
     for i in {1..5}; do
@@ -97,12 +109,16 @@ WP
     fi
 fi
 pactl info >/dev/null
-systemctl --user daemon-reload
 systemctl --user enable --now zero-music.service
 sleep 1
 systemctl --user is-active --quiet zero-music.service
-echo "ZERO Music установлен. Диагностика — ~/.local/bin/zero-music doctor"
-if [[ -t 0 && "${1:-}" != "--no-pair" ]]; then
+echo "ZERO Music 2 установлен. Диагностика — ~/.local/bin/zero-music doctor"
+if [[ -f "$HOME/.config/zero-music/buffered" ]]; then
+    echo "Приём музыки через BlueALSA с отдельным буфером."
+else
+    echo "Приём музыки через PipeWire без отдельного буфера."
+fi
+if [[ -t 0 && -z "${1:-}" ]]; then
     "$cli" pair
 else
     echo "Сопряжение — ~/.local/bin/zero-music pair"

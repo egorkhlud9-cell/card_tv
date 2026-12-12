@@ -92,6 +92,9 @@ def hdmi_profile(card):
 
 def phone_stream(stream, address):
     props = stream.get("properties") or {}
+    if (props.get("application.name") == "ZERO Music" and
+            props.get("media.name") == "Bluetooth Music"):
+        return True
     node = str(props.get("node.name", ""))
     profile = str(props.get("api.bluez5.profile", ""))
     is_bt = node.startswith(("bluez_input.", "bluez_stream.")) or (
@@ -125,6 +128,7 @@ def _publish_vc4():
         media.class = Audio/Sink
         api.alsa.path = "hdmi:CARD=vc4hdmi,DEV=0"
         api.alsa.disable-mmap = true
+        api.alsa.headroom = 1024
         audio.format = S16LE
         audio.rate = 48000
         audio.channels = 2
@@ -144,6 +148,7 @@ class Audio:
     def __init__(self):
         self.previous = self.last = self.output = ""
         self.announced = None
+        self.sink = ""
         self.next_profile = 0.0
         self.activated = None
 
@@ -174,9 +179,10 @@ class Audio:
         if not target:
             target = speaker
         if not target:
-            self.output = ""
+            self.sink = self.output = ""
             return self.output
         name = target["name"]
+        self.sink = name
         default = pulse("get-default-sink")
         if default != name:
             if not self.last:
