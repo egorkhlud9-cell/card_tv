@@ -26,6 +26,20 @@ for file in cinema.py video-link.py; do
     mv -f "$file.new" "$file"
 done
 install -m 755 "$src/next-clip.sh" "$HOME/.local/bin/zero-next-clip"
+if [[ "${1:-}" == "--prefer" ]]; then
+    [[ $# == 4 && "$4" =~ ^[a-zA-Z0-9_-]{11}$ ]] || { echo 'Usage: --prefer artist title video-ID'; exit 1; }
+    /usr/bin/python3 -B - "$2" "$3" "$4" <<'PIN'
+import sys
+import cinema
+artist,title,vid=sys.argv[1:]
+if not cinema.clean(artist) or not cinema.clean(title):
+    sys.exit("Empty artist or title")
+cinema.PREF.mkdir(parents=True,exist_ok=True)
+cinema.preference_file(artist,title).write_text(vid)
+(cinema.SKIP/vid).unlink(missing_ok=True)
+print("Приоритет",artist,title,vid)
+PIN
+fi
 mpv --version | head -1 || true
 "$bin/yt-dlp" --version
 "$bin/deno" --version | head -1 || true
@@ -40,12 +54,17 @@ import os,json,time
 from pathlib import Path
 state=Path(os.environ.get("XDG_RUNTIME_DIR",f"/run/user/{os.getuid()}"))/"zero-music/now.json"
 last=None
+song=None
 start=time.monotonic()
 while time.monotonic()-start<63:
     try:
         d=json.loads(state.read_text())
     except (OSError,ValueError):
         d={}
+    track=(d.get("artist"),d.get("title"))
+    if track!=song and all(track):
+        print("Трек",*track,flush=True)
+        song=track
     elapsed=time.monotonic()-start
     status=d.get("movie") or ("Ожидание музыки" if not d.get("playing") else "Проверка буфера")
     if status!=last:

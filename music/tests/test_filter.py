@@ -53,3 +53,24 @@ class Filter(unittest.TestCase):
         ydl.extract_info.return_value={"entries":[H,B]}
         with tempfile.TemporaryDirectory() as root,patch("cinema.moving_preview",return_value=False):
             self.assertEqual(cinema.candidates(ydl,D,Path(root)),[])
+
+    def test_official_visualizer(self):
+        song=dict(D,artist="akiaura, LONOWN, Sace",duration=176000)
+        vid=dict(id="51AF8S3lVis",title="akiaura, LONOWN, Sace - If You Care (Official Visualizer)",duration=172)
+        cover=dict(B,title="If You Care",channel="akiaura")
+        self.assertEqual(cinema.ranked([cover,vid],song),[vid["id"],cover["id"]])
+        self.assertFalse(cinema.audio_upload(vid))
+        self.assertGreater(cinema.clip_label("Official music video"),cinema.clip_label(vid["title"]))
+
+    def test_preference_and_skip(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(cinema,"PREF",Path(tmp)),patch.object(cinema,"SKIP",Path(tmp)):
+            d=dict(D,artist="akiaura, LONOWN & Sace")
+            path=cinema.preference_file("akiaura","If You Care")
+            path.write_text("51AF8S3lVis")
+            ydl=Mock()
+            self.assertEqual(cinema.candidates(ydl,d,Path(tmp)),["51AF8S3lVis"])
+            ydl.extract_info.assert_not_called()
+            self.assertIsNone(cinema.preferred(D))
+            self.assertIsNone(cinema.preferred(dict(d,title="Other song")))
+            (Path(tmp)/"51AF8S3lVis").touch()
+            self.assertIsNone(cinema.preferred(d))

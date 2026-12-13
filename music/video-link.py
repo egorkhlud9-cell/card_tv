@@ -57,7 +57,7 @@ def device():
                     seq+=1
                     data=d
                     ignored=[p.name for p in cinema.SKIP.glob("*") if re.fullmatch("[a-zA-Z0-9_-]{11}",p.name)]
-                    print(json.dumps(dict(seq=seq,title=d["title"],artist=d["artist"],duration=d["duration"],ignored=ignored)),flush=True)
+                    print(json.dumps(dict(seq=seq,title=d["title"],artist=d["artist"],duration=d["duration"],ignored=ignored,preferred=cinema.preferred(d) or "")),flush=True)
                     last=key
             elif d.get("scene")!="video":
                 last=None
