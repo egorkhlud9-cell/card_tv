@@ -38,7 +38,7 @@ def simulate(rate, gap, ms=240):
             t.join(timeout=3)
             stats = p.stderr.read().decode()
             assert p.returncode == 0, stats
-            assert len(meter.read_text().splitlines()[0].split()[-1]) == 96
+            assert len(meter.read_text().splitlines()[0].split()[6]) == 96
         return stats, capture, stereo*packets
 
 
@@ -51,6 +51,12 @@ class PCMTests(unittest.TestCase):
             self.assertEqual(len(got),len(sent))
             margin=rate//100*4
             self.assertEqual(got[margin:-margin],sent[margin:-margin])
+
+    def test_recovery(self):
+        stats, got, sent = simulate(44100,300)
+        self.assertIn("refills=1 overflow=0 trimmed=0", stats)
+        self.assertAlmostEqual(len(got)/len(sent),1,delta=.01)
+        self.assertTrue(any(got[-16000:]))
 
     def test_invalid_rate(self):
         p = subprocess.run([str(EXE),"0","2","0x8210","240","--probe","/dev/null"], capture_output=True)

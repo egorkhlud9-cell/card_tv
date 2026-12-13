@@ -80,12 +80,13 @@ def open_pcm(bus, path):
 def meter(path=METER):
     try:
         line = path.read_bytes()[:512].split(b"\n",1)[0].split()
-        if len(line)!=7 or len(line[6])!=96:
+        if len(line) not in (7,8) or len(line[6])!=96:
             return None
         clock, queued, rate, empty, lost, trimmed = map(int,line[:6])
         if not 0 <= time.monotonic()*1000-clock < 1350:
             return None
         return dict(queue=queued, rate=rate, empty=empty, overflow=lost, trimmed=trimmed,
+                    target=int(line[7]) if len(line)==8 else buffer_ms(),
                     levels=bytes.fromhex(line[6].decode("ascii")))
     except (OSError,ValueError):
         return None

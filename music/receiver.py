@@ -286,7 +286,7 @@ def doctor():
                   "running",pcm["running"])
         stats = bridge.meter()
         if stats:
-            print("Буфер",stats["queue"],"мс · цель",bridge.buffer_ms(),"мс · опустошений",
+            print("Буфер",stats["queue"],"мс · цель",stats["target"],"мс · опустошений",
                   stats["empty"],"· потеряно при переполнении",stats["overflow"],"· срезано",stats["trimmed"])
         else:
             print("Нет данных от zero-pcm")

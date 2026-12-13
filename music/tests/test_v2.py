@@ -142,6 +142,33 @@ class DisplayTests(unittest.TestCase):
             scene.paint(cairo.Context(full),d,75,bytes([90])*48)
             self.assertTrue(buf.get_data()==full.get_data())
 
+    def test_tint_and_lite_motion(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=folder+"/test.png"
+            img=cairo.ImageSurface(cairo.FORMAT_RGB24,48,48)
+            ctx=cairo.Context(img)
+            ctx.set_source_rgb(1,.2,.1)
+            ctx.paint()
+            img.write_to_png(path)
+            d=dict(data(),cover=path)
+            scene=view.Scene(d,800,450)
+            self.assertTrue(scene.accent.startswith("FF"))
+            def frame(now):
+                b=cairo.ImageSurface(cairo.FORMAT_RGB24,800,450)
+                scene.paint(cairo.Context(b),d,now,quiet=True)
+                return bytes(b.get_data())
+            self.assertNotEqual(frame(1),frame(5))
+            d["playing"]=False
+            self.assertEqual(frame(1),frame(5))
+
+    def test_song_fallback(self):
+        opener=Mock()
+        opener.open.return_value.__enter__=Mock(return_value=opener)
+        opener.open.return_value.__exit__=Mock(return_value=False)
+        opener.read.side_effect=[b'{}',b'{"results":[{"artistName":"A","trackName":"B","artworkUrl100":"https://is1-ssl.mzstatic.com/100x100bb.jpg"}]}',b'image']
+        with patch("urllib.request.build_opener",return_value=opener):
+            self.assertEqual(covers.download("A","B"),b"image")
+
     def test_cover_privacy_and_local_priority(self):
         with tempfile.TemporaryDirectory() as d,patch.object(covers,"LOCAL",Path(d)), \
                 patch.object(covers,"ONLINE",Path(d)/"on"):

@@ -27,7 +27,7 @@ def source(data):
                 return path, CACHE/(hashlib.sha256((stem+stamp).encode()).hexdigest()+".png")
     if not ONLINE.is_file():
         return None, None
-    return (artist,album), CACHE/(hashlib.sha256(stem.casefold().encode()).hexdigest()+".png")
+    return (artist,album), CACHE/(hashlib.sha256(("v3:"+stem.casefold()).encode()).hexdigest()+".png")
 
 
 def download(artist,album):
@@ -50,18 +50,37 @@ def download(artist,album):
         return body
     def quote(s):
         return s.replace("\\","\\\\").replace('"','\\"')
-    q=f'releasegroup:"{quote(album)}" AND artist:"{quote(artist)}"'
-    params=urlencode({"query":q,"fmt":"json","limit":"4"})
-    doc=json.loads(fetch("https://musicbrainz.org/ws/2/release-group/?"+params,200000))
-    for group in doc.get("release-groups",[]):
-        gid=group["id"]
-        if group["title"].casefold()!=album.casefold() or not re.fullmatch(r"[a-f0-9-]{36}",gid):
+    def archive():
+        q=f'releasegroup:"{quote(album)}" AND artist:"{quote(artist)}"'
+        params=urlencode({"query":q,"fmt":"json","limit":"4"})
+        doc=json.loads(fetch("https://musicbrainz.org/ws/2/release-group/?"+params,200000))
+        for group in doc.get("release-groups",[]):
+            gid=group["id"]
+            if group["title"].casefold()!=album.casefold() or not re.fullmatch(r"[a-f0-9-]{36}",gid):
+                continue
+            if not any((c.get("name") or c.get("artist",{}).get("name","")).casefold()==artist.casefold()
+                       for c in group.get("artist-credit",[])):
+                continue
+            return fetch("https://coverartarchive.org/release-group/"+gid+"/front-500",1600000)
+        raise ValueError("No matching album")
+
+    try:
+        return archive()
+    except (OSError,ValueError,KeyError):
+        pass
+    # Some phones send the track title without an album.
+    params=urlencode({"term":artist+" "+album,"entity":"song","limit":8})
+    doc=json.loads(fetch("https://itunes.apple.com/search?"+params,160000))
+    for hit in doc.get("results",[]):
+        if artist.casefold()!=hit.get("artistName","").casefold():
             continue
-        if not any((c.get("name") or c.get("artist",{}).get("name","")).casefold()==artist.casefold()
-                   for c in group.get("artist-credit",[])):
+        if album.casefold() not in [hit.get(k,"").casefold() for k in ("collectionName","trackName")]:
             continue
-        return fetch("https://coverartarchive.org/release-group/"+gid+"/front-500",1600000)
-    raise ValueError("No matching album")
+        url=hit.get("artworkUrl100","")
+        u=urlsplit(url)
+        if u.scheme=="https" and (u.hostname or "").endswith(".mzstatic.com"):
+            return fetch(url.replace("100x100bb","480x480bb"),900000)
+    raise ValueError("No matching artwork")
 
 
 def build(state):

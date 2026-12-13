@@ -320,7 +320,33 @@ def wrap_title(c, text, width):
 
 def caption(c, text, x,y, color, size=14, tracking=2):
     for letter in text:
-        x += label(c,letter,x,y,size,color,bold=True)+tracking
+        x += 8 if letter==" " else label(c,letter,x,y,size,color,bold=True)+tracking
+
+
+def cover_theme(path, fallback):
+    if not path:
+        return fallback
+    try:
+        import colorsys
+        image=cairo.ImageSurface.create_from_png(path)
+        # Sample a sparse grid. Weight chroma but keep dominant shades.
+        pixels=memoryview(image.get_data()).cast("I")
+        bins={}
+        for y in range(0,image.get_height(),max(1,image.get_height()//24)):
+            for x in range(0,image.get_width(),max(1,image.get_width()//24)):
+                v=pixels[y*(image.get_stride()//4)+x]
+                h,s,b=colorsys.rgb_to_hsv(*(((v>>i)&255)/255 for i in (16,8,0)))
+                if s>.12 and b>.15:
+                    k=round(h*24)%24
+                    bins[k]=bins.get(k,0)+s*b
+        if not bins:
+            return ("151A21","425264","8397AC","B3BACE","D7E6FA")
+        hue=max(bins,key=bins.get)/24
+        def tone(offset,s,v):
+            return "".join(f"{round(c*255):02X}" for c in colorsys.hsv_to_rgb((hue+offset)%1,s,v))
+        return tone(0,.64,.19),tone(0,.72,.55),tone(.06,.64,.85),tone(-.07,.42,.98),tone(0,.37,1)
+    except (OSError,cairo.Error,ValueError):
+        return fallback
 
 
 class Scene:
@@ -333,7 +359,8 @@ class Scene:
         self.controls=(224,139,.47) if self.small else (896,562,1.02)
         key="|".join(data[k] for k in ("title","artist","album"))
         seed=int.from_bytes(hashlib.sha256(key.encode()).digest()[:4])
-        palette=THEMES[seed%len(THEMES)]
+        palette=cover_theme(data.get("cover"),THEMES[seed%len(THEMES)])
+        self.tint=palette[2]
         self.accent=palette[-1]
         self.bg=cairo.ImageSurface(cairo.FORMAT_RGB24,w,h)
         c=cairo.Context(self.bg)
@@ -403,6 +430,10 @@ class Scene:
         self.badge=(136,37,.48) if self.small else (620,166,1)
         self.regions=([(133,28,178,17),(131,79,183,41)] if self.small else
                       [(611,147,366,41),(607,375,579,116)])
+        # Only the margins around the sleeve move. Keep its pixels untouched.
+        self.halo=[] if self.small else [(0,0,640,180),(0,180,85,380),
+                                        (0,560,640,160),(511,180,129,380)]
+        self.regions.extend(self.halo)
         self.dirty=[(int(self.dx+x*self.scale),int(self.dy+y*self.scale),
                      math.ceil(a*self.scale)+2,math.ceil(b*self.scale)+2)
                     for x,y,a,b in self.regions]
@@ -416,6 +447,16 @@ class Scene:
         c.set_source_surface(self.bg,0,0)
         c.paint()
         self.transform(c)
+        if self.halo and data["playing"]:
+            c.save()
+            c.rectangle(0,0,640,720)
+            rounded(c,83,153,430,430,20)
+            c.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+            c.clip()
+            t=now*.29
+            glow(c,280+184*math.sin(t),360+182*math.cos(t),174,self.accent,.24)
+            glow(c,280-184*math.sin(t),360-182*math.cos(t),174,self.tint,.34)
+            c.restore()
         x,y,k=self.badge
         c.save()
         c.translate(x,y)
@@ -430,6 +471,13 @@ class Scene:
         x,y,width,thickness,size=self.track
         duration=data["duration"]
         pos=data["anchor"]+(max(0,now-data["since"])*1000 if data["playing"] else 0)
+        if quiet and data["playing"] and not self.small:
+            # Slow ambient ribbons, independent of the audio meter.
+            for j in range(3):
+                ink(c,self.accent,.18+j*.09)
+                line(c,[(x+width*i/60,407+math.sin(math.pi*i/60)*(
+                      12*math.sin(i*.15+now*.52+j*.75)+5*math.cos(i*.29-now*.32+j)))
+                      for i in range(61)],1.8)
         # 48 recent stereo peaks. No synthetic beats or local microphone input.
         if levels and not quiet and data["playing"]:
             cy,amp,stroke=(89,6,1.65) if self.small else (407,24,4)
@@ -556,7 +604,7 @@ def native(statefile,tv):
             if sample:
                 levels=sample["levels"]
         tick=int(now) if data["playing"] and data["duration"] else 0
-        signature=(levels,tick,quiet,data["anchor"])
+        signature=(levels,tick,quiet,data["anchor"],int(now*5) if data["playing"] and scene.halo else 0)
         if signature==last_paint:
             continue
         index=lib.zm_free()

@@ -19,7 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define CAP 65536u
+#define CAP 131072u
 #define MASK (CAP-1)
 #define BLOCK 960u
 #define NLEVELS 48
@@ -91,8 +91,8 @@ static int sound(const Frame *frames, size_t count) {
     if (!stream) {
         pa_sample_spec spec = {PA_SAMPLE_S16LE, rate, 2};
         const uint32_t bps = rate * sizeof(Frame);
-        pa_buffer_attr a = { .maxlength=UINT32_MAX, .tlength=bps*60/1000,
-            .prebuf=UINT32_MAX, .minreq=bps/100, .fragsize=UINT32_MAX };
+        pa_buffer_attr a = { .maxlength=UINT32_MAX, .tlength=bps*110/1000,
+            .prebuf=UINT32_MAX, .minreq=bps/50, .fragsize=UINT32_MAX };
         /* Re-evaluate the selected output after every pause, including when
          * a cable was inserted while there was no live PulseAudio stream. */
         const char *target=!strcmp(device,"@DEFAULT_SINK@") ? NULL : device;
@@ -129,7 +129,7 @@ static void report(unsigned depth) {
         static const char hex[]="0123456789abcdef";
         text[n++]=hex[levels[i]>>4]; text[n++]=hex[levels[i]&15];
     }
-    text[n++]='\n';
+    n+=snprintf(text+n,sizeof(text)-n," %u\n",prefill*1000/rate);
     if (stats_fd >= 0) {
         ssize_t written=pwrite(stats_fd,text,(size_t)n,0);
         if (written<0) { close(stats_fd); stats_fd=-1; }
@@ -145,7 +145,7 @@ static inline int16_t mix16(int16_t a, int16_t b, double x) {
 }
 static unsigned render(Frame *out, unsigned frames, unsigned depth, bool start) {
     uint64_t r=consumed;
-    double target=(double)prefill-rate*(probe ? 0.0 : .055);
+    double target=(double)prefill-rate*(probe ? 0.0 : .095);
     average = start ? target : average + .008*(depth-average);
     double error=(average-target)/rate;
     double adjust=error > .030 ? error-.030 : error < -.030 ? error+.030 : 0;
@@ -184,7 +184,9 @@ static int play(void) {
     const unsigned block=rate/100;
     bool primed=false;
     unsigned ticks=0, peak=0;
-    uint64_t last_report=0;
+    uint64_t last_report=0, idle_since=0;
+    const unsigned base=prefill;
+    const Frame silence[BLOCK]={{0,0}};
     for (;;) {
         bool end=finished;
         unsigned depth=(unsigned)(produced-consumed);
@@ -195,23 +197,34 @@ static int play(void) {
             report(depth);
             last_report=now;
         }
+        if (primed && !depth) {
+            primed=false;
+            refills++;
+            idle_since=now;
+            if (!end) prefill=(unsigned)fmin(rate*.65,prefill+rate/10);
+            memset(levels,0,sizeof(levels));
+            peak=ticks=0;
+            fprintf(stderr,"PCM empty #%u, input gap %llu ms\n",refills,
+                    (unsigned long long)(now>=last ? now-last : 0));
+        }
         if (!primed && (!depth || (depth<prefill && !quiet))) {
-            nap(depth ? 5 : 20);
+            // Keep the HDMI clock alive through short interruptions.
+            if (stream && now-idle_since<2000) {
+                if (sound(silence,block)<0) return 1;
+            } else {
+                if (stream) close_stream();
+                if (idle_since && now-idle_since>=2000) prefill=base;
+                nap(depth ? 5 : 20);
+            }
             continue;
         }
         bool start=!primed;
-        if (!depth) {
-            primed=false;
-            refills++;
-            close_stream();
-            memset(levels,0,sizeof(levels));
-            continue;
-        }
-        if (depth>rate*3/4) {
-            /* Bounded delay even after a stalled device resumes. */
-            trimmed+=depth-prefill;
-            consumed+=depth-prefill;
-            depth=prefill;
+        // Keep ordinary bursts intact. Discard only at a near-full ring.
+        if (depth>CAP-rate/10 && !end) {
+            unsigned keep=prefill+rate/5;
+            trimmed+=depth-keep;
+            consumed+=depth-keep;
+            depth=keep;
             start=true;
         }
         if (start) { speed=1; phase=0; }
