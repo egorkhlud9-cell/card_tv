@@ -67,7 +67,7 @@ def choose_sink(sinks, television):
     def rank(row):
         desc = description(row)
         if television:
-            return ("vc4" in desc, "hdmi-stereo" in desc, row.get("priority", 0))
+            return ("hdmi-stereo" in desc, "vc4" in desc, row.get("priority", 0))
         return ("es8389" in desc or "cardputer" in desc, "usb" not in desc,
                 "platform" in desc or "built-in" in desc, row.get("priority", 0))
     return max(candidates, key=rank, default=None)

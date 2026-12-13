@@ -329,6 +329,61 @@ def cover_theme(path, fallback):
         return fallback
 
 
+def sky_icon(c,x,y,code,day):
+    c.save()
+    c.translate(x,y)
+    if code in (0,1,2):
+        ink(c,"FFDC95" if day else "D9DFFF")
+        if day:
+            disc(c,0,0,7)
+            for i in range(8):
+                c.rotate(math.pi/4)
+                line(c,[(10,0),(13,0)],2)
+        else:
+            c.arc(0,0,11,.1,4.59)
+            c.arc_negative(8,-8,10,3.46,1.26)
+            c.fill()
+        if code==0:
+            c.restore()
+            return
+        c.translate(5,5)
+    ink(c,"D2DFF3")
+    disc(c,-7,0,6)
+    disc(c,0,-4,8)
+    disc(c,8,0,6)
+    rect(c,-7,-3,15,9)
+    ink(c,"A6DBFF")
+    if code>=95:
+        line(c,[(2,5),(-3,11),(2,11),(-1,16)],2)
+    elif code in (45,48):
+        line(c,[(-10,10),(10,10)],2)
+    elif code>=51:
+        for i in (-7,0,7):
+            if 71<=code<=77 or code in (85,86):
+                disc(c,i,11,1.8)
+            else:
+                line(c,[(i,9),(i-2,13)],2)
+    c.restore()
+
+
+def widgets(c,data,nature=False):
+    weather=data.get("weather")
+    clock=data.get("clock") or time.strftime("%H:%M")
+    if nature:
+        ink(c,"070D20",.52)
+        width=386 if weather else 120
+        rounded(c,1234-width,29,width,60,28)
+        c.fill()
+    label(c,clock,1211,68,26,WHITE,93,True,"right")
+    if weather:
+        city,temp,code,day=weather
+        ink(c,SOFT,.35)
+        line(c,[(1106,47),(1106,71)],1)
+        n=label(c,f"{temp}°",1084,67,23,WHITE,63,True,"right")
+        sky_icon(c,1060-n,59,code,day)
+        label(c,city,1035-n,66,19,SOFT,155,align="right",minimum=16)
+
+
 class Scene:
     def __init__(self,data,w,h):
         self.small = w<=540 or h<300
@@ -373,6 +428,7 @@ class Scene:
             rect(c,0,480,1280,240)
             label(c,title,640,618,34,WHITE,1050,True,"center",24)
             label(c,artist,640,659,21,SOFT,1000,align="center")
+            widgets(c,data,True)
             self.halo=[(0,0,1280,162)]
             self.regions=self.halo
             self.dirty=[(0,0,w,int(self.dy+163*self.scale)+2)]
@@ -390,12 +446,7 @@ class Scene:
             brand(c,66,59,1,self.accent)
             if data.get("scene")=="video":
                 label(c,data.get("movie") or "Видео",638,65,18,SOFT,340,align="center")
-            n=label(c,output,1210,66,18,WHITE,172,True,"right")
-            device(c,1185-n,59,.9,tv,self.accent)
-            ink(c,MUTED,.46)
-            line(c,[(1148-n,48),(1148-n,70)],1)
-            n2=label(c,data["phone"],1119-n,66,18,SOFT,286,align="right")
-            bluetooth(c,1098-n-n2,59,.85,self.accent)
+            widgets(c,data)
             ink(c,WHITE,.095)
             line(c,[(66,110),(1212,110)],1)
             vinyl(c,350,368,206,self.accent)
@@ -452,6 +503,8 @@ class Scene:
             if data["playing"]:
                 for i in range(32):
                     t=now*.18+i*19
+                    if 640+609*math.sin(t*.19)>840:
+                        continue
                     ink(c,WHITE,.38+.25*math.sin(t*3))
                     disc(c,640+609*math.sin(t*.19),76+61*math.cos(t*.32+i),1+i%3*.45)
             c.restore()
@@ -523,7 +576,7 @@ class Scene:
 
 def state_key(data):
     return tuple(data.get(k) for k in ("title","artist","album","phone","output","playing",
-                                       "control","codec","rate","cover","scene","movie"))
+                                       "control","codec","rate","cover","scene","movie","weather","clock"))
 
 
 def action(data,which):
@@ -556,6 +609,8 @@ def native(statefile,tv):
         buffers.append(cairo.ImageSurface.create_for_data(mem,cairo.FORMAT_RGB24,w,h,w*4))
     versions=[0,0]
     generation=0
+    from weather import Widgets
+    status=Widgets(statefile)
     loader=covers.Loader(statefile)
     scene=data=previous=None
     last_stamp=next_frame=next_check=0
@@ -579,6 +634,8 @@ def native(statefile,tv):
                 data=json.loads(statefile.read_text())
                 last_stamp=stamp
             data["cover"]=loader.poll(data,now) if data.get("scene")!="nature" else None
+            if tv:
+                status.update(data,now)
             quiet=lite or flag.exists()
         key=state_key(data)
         if data.get("movie")=="Клип":
@@ -633,6 +690,8 @@ def show(statefile, tv):
     window.set_decorated(False)
     window.set_default_size(320, 170)
     import covers
+    from weather import Widgets
+    status=Widgets(statefile)
     loader=covers.Loader(statefile)
     area = Gtk.DrawingArea()
     window.add(area)
@@ -658,6 +717,8 @@ def show(statefile, tv):
                 stamp = statefile.stat().st_mtime_ns
                 new = json.loads(statefile.read_text()) if stamp!=changed else data.copy()
                 new["cover"]=loader.poll(new,time.monotonic())
+                if tv:
+                    status.update(new,time.monotonic())
                 if new!=data:
                     if state_key(data)!=state_key(new):
                         scene = None

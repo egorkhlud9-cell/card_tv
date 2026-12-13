@@ -25,7 +25,7 @@ try:
 except (OSError,ValueError):
     pass
 PY
-for file in receiver.py cinema.py view.py covers.py; do
+for file in receiver.py cinema.py weather.py view.py covers.py; do
     perm=644
     if [[ "$file" == receiver.py ]]; then perm=755; fi
     install -m "$perm" "$src/$file" "$file.new"

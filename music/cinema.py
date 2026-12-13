@@ -543,7 +543,7 @@ def player_args(state,d,url,agent):
           "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--no-input-terminal","--terminal=yes","--msg-level=all=warn","--framedrop=vo",
           "--start=%.2f"%position(d),"--input-ipc-server="+str(state.parent/"movie.sock")]
     if os.environ.get("WAYLAND_DISPLAY"):
-        args.extend(["--profile=sw-fast","--vo=wlshm","--hwdec=no","--no-sub"])
+        args.extend(["--profile=sw-fast","--vo=wlshm","--hwdec=no","--no-sub","--hr-seek=no"])
     if d.get("duration"):
         args.append("--end=%.3f"%(d["duration"]/1000))
     if agent and agent.isprintable():
