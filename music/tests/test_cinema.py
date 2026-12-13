@@ -26,12 +26,34 @@ class MovieTests(unittest.TestCase):
         self.assertFalse(g.update(dict(D,title="Other"),10))
 
     def test_resolve(self):
-        with tempfile.TemporaryDirectory() as d,patch("cinema.os.nice"),patch("cinema.os.execvp") as execute,patch("cinema.subprocess.check_output",side_effect=[json.dumps({"entries":[H]}),"https://r1.googlevideo.com/video"]) as out:
+        module=Mock()
+        from contextlib import nullcontext
+        ydl=Mock()
+        module.YoutubeDL.return_value=nullcontext(ydl)
+        ydl.extract_info.side_effect=[{"entries":[H]},{"url":"https://r1.googlevideo.com/video"}]
+        with tempfile.TemporaryDirectory() as d,patch("cinema.os.nice"),patch("cinema.os.execvp") as execute,patch.dict("sys.modules",{"yt_dlp":module}):
             f=Path(d)/"now.json"
             f.write_text(json.dumps(D))
             cinema.resolve(f)
             self.assertIn("--no-audio",execute.call_args.args[1])
-            self.assertIn("height<=360",str(out.call_args))
+            self.assertIn("height<=360",module.YoutubeDL.call_args.args[0]["format"])
+
+    def test_dynasty(self):
+        song=dict(D,title="Династия (feat. Гость)",artist="Группа, Исполнитель")
+        hit=dict(H,title="Исполнитель — Династия (Премьера клипа)",duration=270)
+        ydl=Mock()
+        ydl.extract_info.side_effect=[{"entries":[]},{"entries":[hit]}]
+        with tempfile.TemporaryDirectory() as d:
+            for _ in range(2):
+                self.assertEqual(cinema.lookup(ydl,song,Path(d)),H["id"])
+            self.assertEqual(ydl.extract_info.call_count,2)
+
+    def test_no_result(self):
+        ydl=Mock()
+        ydl.extract_info.return_value={"entries":[]}
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(cinema.lookup(ydl,D,Path(d)))
+            self.assertEqual(ydl.extract_info.call_count,2)
 
     def test_extra_cover(self):
         opener=Mock()

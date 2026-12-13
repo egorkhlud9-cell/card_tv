@@ -578,7 +578,7 @@ def native(statefile,tv):
             if stamp!=last_stamp:
                 data=json.loads(statefile.read_text())
                 last_stamp=stamp
-            data["cover"]=loader.poll(data,now) if data.get("scene","cover")=="cover" or data.get("movie") in ("Клип недоступен","Клип завершён","Поиск завершён по таймауту") else None
+            data["cover"]=loader.poll(data,now) if data.get("scene")!="nature" else None
             quiet=lite or flag.exists()
         key=state_key(data)
         if data.get("movie")=="Клип":
