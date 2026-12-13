@@ -543,9 +543,7 @@ def player_args(state,d,url,agent):
           "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--no-input-terminal","--terminal=yes","--msg-level=all=warn","--framedrop=vo",
           "--start=%.2f"%position(d),"--input-ipc-server="+str(state.parent/"movie.sock")]
     if os.environ.get("WAYLAND_DISPLAY"):
-        args.extend(["--profile=fast,sw-fast","--vo=gpu,wlshm",
-                     "--gpu-context=wayland","--gpu-api=opengl","--hwdec=auto-safe",
-                     "--cscale=bilinear","--no-sub","--no-interpolation"])
+        args.extend(["--profile=sw-fast","--vo=wlshm","--hwdec=no","--no-sub"])
     if d.get("duration"):
         args.append("--end=%.3f"%(d["duration"]/1000))
     if agent and agent.isprintable():
@@ -561,6 +559,7 @@ def failure_reason(output):
     if match:
         return "HTTP "+match[1]
     for pattern,label in [
+        ("first frame timeout","first frame timeout"),
         ("connection reset","connection reset"),
         ("connection refused","connection refused"),
         ("network is unreachable|no route to host","network unreachable"),
@@ -578,12 +577,32 @@ def failure_reason(output):
     return "unknown"
 
 
-def run_mpv(args):
-    with subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc:
+def run_mpv(args,state):
+    # Return control before the receiver's 10 s startup watchdog kills the
+    # whole group. Only the first frame has a deadline, never the song.
+    import selectors
+    with subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc, selectors.DefaultSelector() as selector:
+        selector.register(proc.stdout,selectors.EVENT_READ)
         log=bytearray()
-        while chunk:=proc.stdout.read(4096):
-            log.extend(chunk[:16384-len(log)])
-        return subprocess.CompletedProcess(args,proc.wait(),bytes(log))
+        deadline=time.monotonic()+7
+        while proc.poll() is None:
+            if deadline and time.monotonic()>=deadline:
+                try:
+                    ready=json.loads(state.read_text()).get("movie")=="Клип"
+                except (OSError,ValueError):
+                    ready=False
+                if not ready:
+                    proc.kill()
+                    proc.wait()
+                    return subprocess.CompletedProcess(args,124,b"first frame timeout")
+                deadline=None
+            if selector.select(.25 if deadline else 1):
+                chunk=os.read(proc.stdout.fileno(),4096)
+                if not chunk:
+                    selector.unregister(proc.stdout)
+                log.extend(chunk[:16384-len(log)])
+        log.extend(proc.stdout.read(16384-len(log)))
+        return subprocess.CompletedProcess(args,proc.returncode,bytes(log))
 
 
 def play(state,plan):
@@ -602,7 +621,7 @@ def play(state,plan):
         args=player_args(state,d,url,agent)
         print("Video mpv attempt",attempt+1,"at",round(position(d),1),"s",flush=True)
         start=time.monotonic()
-        result=run_mpv(args)
+        result=run_mpv(args,state=state)
         elapsed=time.monotonic()-start
         if not result.returncode:
             return 0
@@ -611,6 +630,8 @@ def play(state,plan):
         if attempt or elapsed>10 or result.returncode<0 or reason in ("display","mpv option"):
             stream_file(state,d).unlink(missing_ok=True)
             return result.returncode
+        if result.returncode==124:
+            (state.parent/"video-stage").write_text("stream")
         if not backup:
             cache=stream_file(state,d)
             vid=preferred(d)

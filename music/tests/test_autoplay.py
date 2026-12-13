@@ -36,11 +36,11 @@ class Autoplay(unittest.TestCase):
                 receiver.SCENE.unlink()
                 self.assertEqual(receiver.selected_scene(),mode)
 
-    def test_gpu_before_software(self):
+    def test_light_wayland(self):
         with patch.dict("os.environ",{"WAYLAND_DISPLAY":"wayland-1"}):
             argv=cinema.player_args(Path("now"),SONG,"movie.mp4","")
-            self.assertIn("--vo=gpu,wlshm",argv)
-            self.assertIn("--profile=fast,sw-fast",argv)
+            self.assertIn("--vo=wlshm",argv)
+            self.assertIn("--profile=sw-fast",argv)
             self.assertIn("--no-audio",argv)
 
     def test_sustained_drops_and_seek(self):
@@ -79,3 +79,12 @@ class Autoplay(unittest.TestCase):
             self.assertEqual(cache.read_text(),"12345678901 abcdefghijk")
             cinema.remember_match(state,SONG,False)
             self.assertFalse(cache.exists())
+
+    def test_slow_player_releases_before_outer_timeout(self):
+        import sys
+        with tempfile.TemporaryDirectory() as root:
+            state=Path(root)/"now.json"
+            state.write_text('{"movie":"Запуск видео"}')
+            result=cinema.run_mpv([sys.executable,"-c","import time; time.sleep(20)"],state)
+            self.assertEqual(result.returncode,124)
+            self.assertEqual(cinema.failure_reason(result.stdout.decode()),"first frame timeout")
