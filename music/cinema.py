@@ -117,31 +117,67 @@ def lookup(ydl,d,cache):
     return None
 
 
-def resolve(state):
-    os.nice(7)
-    from yt_dlp import YoutubeDL
-    d=json.loads(state.read_text())
-    opts=dict(extract_flat="in_playlist",quiet=True,no_warnings=True,socket_timeout=5,
-              retries=1,extractor_retries=1,noplaylist=True,
-              format="bv[height<=360][vcodec^=avc1][protocol=https]/b[height<=360][ext=mp4][protocol=https]/bv[height<=360][protocol=https]")
-    with YoutubeDL(opts) as ydl:
-        vid=lookup(ydl,d,state.parent/"video-ids")
-        if not vid:
-            sys.exit(10)
-        print("Video selected",vid,flush=True)
-        try:
-            info=ydl.extract_info("https://www.youtube.com/watch?v="+vid,download=False)
-        except Exception as exc:
-            print("Video stream failed",type(exc).__name__,flush=True)
-            sys.exit(11)
-        url=info.get("url") or ""
-        agent=(info.get("http_headers") or {}).get("User-Agent","")
+def valid(url):
     u=urlsplit(url)
-    if u.scheme!="https" or not (u.hostname or "").endswith(".googlevideo.com") or "\n" in url:
-        sys.exit(11)
+    return u.scheme=="https" and (u.hostname or "").endswith(".googlevideo.com") and url.isprintable()
+
+
+def stream_file(state,d):
+    tag=hashlib.sha256(json.dumps(track(d)[1:]).encode()).hexdigest()
+    return state.parent/("stream-"+tag)
+
+
+def fetch(state,d,mark):
+    cached=stream_file(state,d)
+    if cached.exists() and 0<=time.time()-cached.stat().st_mtime<600:
+        try:
+            url,agent=json.loads(cached.read_text())
+            if valid(url):
+                mark("cached")
+                return url,agent
+        except (ValueError,OSError,TypeError):
+            pass
+    from yt_dlp import YoutubeDL
+    opts=dict(extract_flat="in_playlist",quiet=True,no_warnings=True,socket_timeout=4,
+              retries=0,extractor_retries=0,noplaylist=True,
+              format="bv*[height<=360][vcodec^=avc1][protocol^=m3u8]/bv*[height<=360][ext=mp4][protocol=https]/bv*[height<=360][protocol=https]")
+    fast=dict(opts,extractor_args={"youtube":{"player_client":["web_safari"],"skip":["dash","translated_subs"]}})
+    for attempt,config in enumerate((fast,opts)):
+        with YoutubeDL(config) as ydl:
+            if not attempt:
+                vid=lookup(ydl,d,state.parent/"video-ids")
+                if not vid:
+                    sys.exit(10)
+                print("Video selected",vid,flush=True)
+                mark("stream")
+            else:
+                mark("fallback")
+            try:
+                info=ydl.extract_info("https://www.youtube.com/watch?v="+vid,download=False)
+                url=info.get("url") or ""
+                agent=(info.get("http_headers") or {}).get("User-Agent","")
+                if valid(url):
+                    cached.write_text(json.dumps([url,agent]))
+                    for stale in sorted(state.parent.glob("stream-*"),key=lambda f:f.stat().st_mtime,reverse=True)[8:]:
+                        stale.unlink(missing_ok=True)
+                    return url,agent
+            except Exception as exc:
+                print("Video stream failed",type(exc).__name__,flush=True)
+    sys.exit(11)
+
+
+def resolve(state):
+    os.nice(5)
+    begin=time.monotonic()
+    def mark(name):
+        print("Video",name,round(time.monotonic()-begin,2),"s",flush=True)
+        (state.parent/"video-stage").write_text(name)
+    d=json.loads(state.read_text())
+    url,agent=fetch(state,d,mark)
+    mark("mpv")
     d=json.loads(state.read_text())
     args=["mpv","--no-config","--fs-screen-name=HDMI-A-1","--no-ytdl","--no-audio","--fs","--no-osc","--osd-level=0",
-          "--no-input-default-bindings","--cache=yes","--demuxer-max-bytes=2MiB",
+          "--no-input-default-bindings","--cache=yes","--cache-pause=no","--network-timeout=6","--demuxer-max-bytes=2MiB",
           "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--really-quiet",
           "--start=%.2f"%position(d),"--input-ipc-server="+str(state.parent/"movie.sock")]
     if agent and agent.isprintable():
@@ -154,6 +190,7 @@ def resolve(state):
 class Movie:
     def __init__(self,state):
         self.state=state
+        self.stage=state.parent/"video-stage"
         self.sock=state.parent/"movie.sock"
         self.key=self.proc=None
         self.status=""
@@ -165,6 +202,7 @@ class Movie:
             except ProcessLookupError:
                 pass
             self.proc.wait()
+        self.stage.unlink(missing_ok=True)
         self.sock.unlink(missing_ok=True)
         self.key=self.proc=None
         self.status=""
@@ -177,6 +215,8 @@ class Movie:
             self.key=track(d)
             self.status="Поиск клипа"
             self.start=time.monotonic()
+            self.phase="search"
+            self.phase_at=self.start
             self.last=None
             self.playing=None
             if not (BIN/"python").is_file():
@@ -189,14 +229,27 @@ class Movie:
         if self.proc.poll() is not None:
             code=self.proc.returncode
             self.status={0:"Клип завершён",10:"Нет совпадения",11:"Нет видеопотока",12:"Ошибка поиска",13:"Нет yt-dlp"}.get(code,"Ошибка плеера")
+            if code and self.phase=="mpv":
+                stream_file(self.state,d).unlink(missing_ok=True)
             print("Video exit",code,self.status,flush=True)
             self.proc=None
             return
-        if self.status!="Клип" and time.monotonic()-self.start>42:
-            self.stop()
-            self.key=track(d)
-            self.status="Таймаут видео"
-            return
+        if self.status!="Клип":
+            phases={"search":("Поиск клипа",15),"stream":("Загрузка видео",12),
+                    "fallback":("Другой формат",8),"mpv":("Запуск видео",10)}
+            phase=self.stage.read_text().strip() if self.stage.exists() else ""
+            clock=time.monotonic()
+            if phase in phases and phase!=self.phase:
+                self.phase,self.phase_at=phase,clock
+                self.status=phases[phase][0]
+            if clock-self.phase_at>phases[self.phase][1] or clock-self.start>30:
+                print("Video timeout",self.phase,round(clock-self.start,1),"s",flush=True)
+                self.stop()
+                if self.phase=="mpv":
+                    stream_file(self.state,d).unlink(missing_ok=True)
+                self.key=track(d)
+                self.status=phases[self.phase][0]+" · таймаут"
+                return
         if not self.sock.exists():
             return
         pos=position(d)
@@ -228,6 +281,8 @@ class Movie:
             except (OSError,ValueError):
                 return
         self.last,self.at,self.playing=pos,now,d["playing"]
+        if self.status!="Клип":
+            print("Video ready",round(time.monotonic()-self.start,2),"s",flush=True)
         self.status="Клип"
 
 

@@ -63,3 +63,26 @@ class MovieTests(unittest.TestCase):
         opener.read.side_effect=[b'{}',json.dumps(doc).encode(),b'jpg']
         with patch("urllib.request.build_opener",return_value=opener):
             self.assertEqual(covers.download("Band, Alex","Album","Moon"),b"jpg")
+
+    def test_hot_stream(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state=Path(folder)/"now.json"
+            saved=cinema.stream_file(state,D)
+            url="https://manifest.googlevideo.com/test"
+            saved.write_text(json.dumps([url,"agent"]))
+            mark=Mock()
+            with patch.dict("sys.modules",{"yt_dlp":None}):
+                self.assertEqual(cinema.fetch(state,D,mark),(url,"agent"))
+                mark.assert_called_once_with("cached")
+            self.assertNotEqual(saved,cinema.stream_file(state,dict(D,title="Other")))
+
+    def test_stream_retry(self):
+        from contextlib import nullcontext
+        module=Mock()
+        ydl=Mock()
+        module.YoutubeDL.return_value=nullcontext(ydl)
+        ydl.extract_info.side_effect=[{"entries":[H]},ValueError(),{"url":"https://r1.googlevideo.com/test"}]
+        with tempfile.TemporaryDirectory() as folder,patch.dict("sys.modules",{"yt_dlp":module}):
+            stages=[]
+            cinema.fetch(Path(folder)/"now",D,stages.append)
+            self.assertEqual(stages,["stream","fallback"])
