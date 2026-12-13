@@ -447,15 +447,41 @@ def fetch(state,d,mark):
     sys.exit(11)
 
 
-def resolve(state):
-    os.nice(5)
+def refresh_stream(state,d,vid):
+    from yt_dlp import YoutubeDL
+    # Ask for the same clip, without repeating search or thumbnail analysis.
+    fmt=("bv*[height<=360][vcodec^=avc1][protocol^=m3u8]/"
+         "b[height<=360][vcodec^=avc1][protocol=https]/"
+         "bv*[height<=240][vcodec^=avc1][protocol=https]/"
+         "bv*[height<=360][vcodec^=avc1][protocol=https]")
+    opts=dict(format=fmt,quiet=True,logger=VideoLog(),noplaylist=True,
+              socket_timeout=4,retries=0,extractor_retries=0,source_address="0.0.0.0",
+              js_runtimes={},extractor_args={"youtube":{"player_client":["visionos"],
+              "player_skip":["js","initial_data"],"skip":["dash","translated_subs"]}})
+    with YoutubeDL(opts) as ydl:
+        result=limited_stream(ydl,vid,stream_file(state,d))
+    if not result:
+        sys.exit(11)
+    return result
+
+
+def resolve(state,refresh=None):
+    if not refresh:
+        os.nice(5)
     begin=time.monotonic()
     def mark(name):
         print("Video",name,round(time.monotonic()-begin,2),"s",flush=True)
         (state.parent/"video-stage").write_text(name)
     d=json.loads(state.read_text())
     local=local_clip(d)
-    if local:
+    if refresh:
+        vid,cache_name=refresh
+        if (not re.fullmatch(r"[a-zA-Z0-9_-]{11}",vid) or rejected(vid,d)
+                or stream_file(state,d).name!=cache_name or local):
+            return
+        mark("stream")
+        url,agent=refresh_stream(state,d,vid)
+    elif local:
         print("Video local",flush=True)
         url,agent=local,""
     else:
@@ -465,7 +491,7 @@ def resolve(state):
         return os.execvp("mpv",player_args(state,d,url,agent))
     if time.monotonic()-begin>1:
         print("Video resolved",round(time.monotonic()-begin,2),"s",flush=True)
-    plan=[track(d),url,agent,None]
+    plan=[track(d),url,agent,None,int(bool(refresh))]
     try:
         record=json.loads(stream_file(state,d).read_text())
         if len(record)>3 and record[0]==url:
@@ -487,7 +513,7 @@ def resolve(state):
 def player_args(state,d,url,agent):
     args=["mpv","--no-config","--fs-screen-name=HDMI-A-1","--no-ytdl","--no-audio","--fs","--no-osc","--osd-level=0",
           "--no-input-default-bindings","--cache=yes","--cache-pause=no","--network-timeout=4","--demuxer-max-bytes=2MiB",
-          "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--no-input-terminal","--terminal=yes","--msg-level=all=error","--framedrop=vo",
+          "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--no-input-terminal","--terminal=yes","--msg-level=all=warn","--framedrop=vo",
           "--start=%.2f"%position(d),"--input-ipc-server="+str(state.parent/"movie.sock")]
     if os.environ.get("WAYLAND_DISPLAY"):
         args.extend(["--vo=wlshm,gpu"])
@@ -506,6 +532,9 @@ def failure_reason(output):
     if match:
         return "HTTP "+match[1]
     for pattern,label in [
+        ("connection reset","connection reset"),
+        ("connection refused","connection refused"),
+        ("network is unreachable|no route to host","network unreachable"),
         ("timed out|timeout","network timeout"),
         ("resolve host|name resolution|nodename","DNS"),
         ("wayland|video output|vo/|wlshm","display"),
@@ -529,8 +558,8 @@ def run_mpv(args):
 
 
 def play(state,plan):
-    key,url,agent,backup=plan
-    for attempt in range(2):
+    key,url,agent,backup=plan[:4]
+    for attempt in range(plan[4] if len(plan)>4 else 0,2):
         d=json.loads(state.read_text())
         if list(track(d))!=key:
             return 0
@@ -550,9 +579,24 @@ def play(state,plan):
             return 0
         reason=failure_reason(result.stdout.decode(errors="replace"))
         print("Video mpv exit",result.returncode,reason,round(elapsed,2),"s",flush=True)
-        if attempt or not backup or elapsed>10 or result.returncode<0 or reason in ("display","mpv option"):
+        if attempt or elapsed>10 or result.returncode<0 or reason in ("display","mpv option"):
             stream_file(state,d).unlink(missing_ok=True)
             return result.returncode
+        if not backup:
+            cache=stream_file(state,d)
+            vid=preferred(d)
+            try:
+                record=json.loads(cache.read_text())
+                if record[0]==url and len(record)>2:
+                    vid=record[2] or vid
+            except (OSError,ValueError,TypeError,KeyError,IndexError):
+                pass
+            cache.unlink(missing_ok=True)
+            if not isinstance(vid,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{11}",vid):
+                return result.returncode
+            print("Video retry fresh link",vid,flush=True)
+            (state.parent/"video-stage").write_text("stream")
+            return os.execv(sys.executable,[sys.executable,"-B",__file__,"--refresh",str(state),vid,cache.name])
         url,agent,protocol,height=backup
         print("Video retry same clip",protocol,height,flush=True)
         (state.parent/"video-stage").write_text("stream")
@@ -687,7 +731,10 @@ if __name__=="__main__":
             with os.fdopen(int(sys.argv[3])) as src:
                 plan=json.load(src)
             sys.exit(play(Path(sys.argv[2]),plan))
-        resolve(Path(sys.argv[1]))
+        if sys.argv[1]=="--refresh":
+            resolve(Path(sys.argv[2]),sys.argv[3:5])
+        else:
+            resolve(Path(sys.argv[1]))
     except ImportError:
         sys.exit(13)
     except Exception as e:

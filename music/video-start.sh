@@ -29,7 +29,8 @@ install -m 755 "$src/next-clip.sh" "$HOME/.local/bin/zero-next-clip"
 if [[ "${1:-}" == "--prefer" ]]; then
     [[ $# == 4 && "$4" =~ ^[a-zA-Z0-9_-]{11}$ ]] || { echo 'Usage: --prefer artist title video-ID'; exit 1; }
     /usr/bin/python3 -B - "$2" "$3" "$4" <<'PIN'
-import sys
+import sys,os,json
+from pathlib import Path
 import cinema
 artist,title,vid=sys.argv[1:]
 if not cinema.clean(artist) or not cinema.clean(title):
@@ -37,7 +38,14 @@ if not cinema.clean(artist) or not cinema.clean(title):
 cinema.PREF.mkdir(parents=True,exist_ok=True)
 cinema.preference_file(artist,title).write_text(vid)
 (cinema.SKIP/vid).unlink(missing_ok=True)
-print("Приоритет",artist,title,vid)
+runtime=Path(os.environ.get("XDG_RUNTIME_DIR",f"/run/user/{os.getuid()}"))/"zero-music"
+for cached in runtime.glob("stream3-*"):
+    try:
+        if json.loads(cached.read_text())[2]==vid:
+            cached.unlink()
+    except (OSError,ValueError,IndexError,TypeError,KeyError):
+        pass
+print("Приоритет",artist,title,vid,"· свежая ссылка")
 PIN
 fi
 mpv --version | head -1 || true

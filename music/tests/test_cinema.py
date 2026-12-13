@@ -183,3 +183,44 @@ class PlaybackTests(unittest.TestCase):
             state.write_text(json.dumps(dict(D,title="Next")))
             self.assertEqual(cinema.play(state,[list(cinema.track(D)),"","",None]),0)
             run.assert_not_called()
+
+    def test_old_cache_open_error_refreshes_once(self):
+        import subprocess,sys,os
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            state=root/"now.json"
+            d=dict(D,playing=False,anchor=27800)
+            state.write_text(json.dumps(d))
+            cache=cinema.stream_file(state,d)
+            old="https://r1.googlevideo.com/old"
+            (root/"yt_dlp.py").write_text("""
+class YoutubeDL:
+    def __init__(self,opts):
+        assert 'm3u8' in opts['format'].split('/')[0]
+    def __enter__(self): return self
+    def __exit__(self,*args): pass
+    def extract_info(self,url,download):
+        assert url.endswith('watch?v=51AF8S3lVis')
+        return dict(url='https://manifest.googlevideo.com/new',protocol='m3u8_native',height=360)
+""")
+            mpv=root/"mpv"
+            mpv.write_text("""#!/bin/sh
+for last do :; done
+case "$last" in
+  */old) echo 'Failed to open secret' >&2; exit 2 ;;
+  */new) exit "$NEW_RESULT" ;;
+  *) exit 3 ;;
+esac
+""")
+            mpv.chmod(0o755)
+            for code in (0,2):
+                cache.write_text(json.dumps([old,"","51AF8S3lVis"]))
+                env=dict(os.environ,PATH=tmp+":"+os.environ["PATH"],HOME=tmp,PYTHONPATH=tmp,NEW_RESULT=str(code))
+                result=subprocess.run([sys.executable,"-B",cinema.__file__,str(state)],env=env,
+                    capture_output=True,text=True,timeout=8)
+                self.assertEqual(result.returncode,code,result.stdout+result.stderr)
+                self.assertEqual(result.stdout.count("Video mpv attempt"),2,result.stdout)
+                self.assertIn("Video retry fresh link 51AF8S3lVis",result.stdout)
+                self.assertIn("attempt 2 at 27.8 s",result.stdout)
+                self.assertNotIn("secret",result.stdout)
+                self.assertEqual(cache.exists(),code==0)
