@@ -31,7 +31,10 @@ def source(data):
     if old.is_file():
         return (artist,album),old
     key="v4:"+stem.casefold()+"|"+(data.get("title") or "").casefold()
-    return (artist,album), CACHE/(hashlib.sha256(key.encode()).hexdigest()+".png")
+    previous=CACHE/(hashlib.sha256(key.encode()).hexdigest()+".png")
+    if previous.is_file():
+        return (artist,album),previous
+    return (artist,album), CACHE/(hashlib.sha256(("new:"+key).encode()).hexdigest()+".png")
 
 
 def normalized(value):
@@ -75,9 +78,24 @@ def download(artist,album,title=""):
             return fetch("https://coverartarchive.org/release-group/"+gid+"/front-500",1600000)
         raise ValueError("No matching album")
 
+    primary=normalized(re.split(r"\s*[,;&]\s*|\s+(?:feat\.?|ft\.?|и|x)\s+",artist,flags=re.I)[0])
+    def extra():
+        query=urlencode({"q":primary+" "+normalized(title or album),"limit":8})
+        doc=json.loads(fetch("https://api.deezer.com/search?"+query,160000))
+        for hit in doc.get("data",[]):
+            if not primary or normalized(hit["artist"]["name"])!=primary:
+                continue
+            if normalized(hit["title"])!=normalized(title or album):
+                continue
+            url=hit["album"]["cover_big"]
+            u=urlsplit(url)
+            if u.scheme=="https" and (u.hostname or "").endswith(".dzcdn.net"):
+                return fetch(url,900000)
+        raise ValueError("No matching track")
+
     def song():
         track=normalized(title or album)
-        who=normalized(artist)
+        who=primary or normalized(artist)
         if not track or not who:
             raise ValueError("Missing metadata")
         params=urlencode({"term":who+" "+track,"entity":"song","limit":10})
@@ -104,7 +122,10 @@ def download(artist,album,title=""):
     try:
         return song()
     except (OSError,ValueError,KeyError):
-        return archive()
+        try:
+            return extra()
+        except (OSError,ValueError,KeyError,TypeError):
+            return archive()
 
 
 def build(state):

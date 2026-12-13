@@ -101,14 +101,14 @@ def label(c, value, x, y, size, color=WHITE, width=None, bold=False, align="left
     return length
 
 
-def artwork(c, x, y, size, palette, seed):
+def artwork(c, x, y, size, palette, seed,wide=False):
     """An offline, track-specific illustration. Nothing is fetched from the phone or the web."""
     night, mid, light, gold, _ = palette
     rng = random.Random(seed)
     c.save()
     c.translate(x, y)
-    c.scale(size/500, size/500)
-    rounded(c, 0, 0, 500, 500, 23)
+    c.scale(size/500, 720/500 if wide else size/500)
+    rounded(c, 0, 0, 500, 500, 0 if wide else 23)
     c.clip()
     gradient(c, 0, 368, [(0, night), (.36, mid), (.73, light), (1, gold)])
     c.paint()
@@ -122,6 +122,11 @@ def artwork(c, x, y, size, palette, seed):
     ink(c, WHITE, .65)
     line(c, [(sun-108, 88), (sun-43, 62)], .9)
     disc(c, sun-108, 88, 1.7)
+    c.save()
+    if wide:
+        c.translate(sun,0)
+        c.scale(720/1280,1)
+        c.translate(-sun,0)
     for r in (116, 121, 171):
         ink(c, WHITE, .18 if r != 121 else .07)
         c.arc(sun, 234, r, 0, math.tau)
@@ -134,6 +139,7 @@ def artwork(c, x, y, size, palette, seed):
     rect(c, 0, 140, 500, 97)
     for n in range(12):
         rect(c, 0, 238+n*8, 500, 7.6-n*.47)
+    c.restore()
     c.restore()
     # Jagged ridges with a valley opening towards the sun.
     for layer in range(5):
@@ -183,6 +189,9 @@ def artwork(c, x, y, size, palette, seed):
         c.close_path()
         c.fill()
         c.restore()
+    if wide:
+        c.restore()
+        return
     ink(c, WHITE, .18)
     rounded(c, 0, 0, 500, 500, 23)
     c.set_line_width(1.7)
@@ -336,6 +345,7 @@ class Scene:
         key="|".join(data[k] for k in ("title","artist","album"))
         seed=int.from_bytes(hashlib.sha256(key.encode()).digest()[:4])
         palette=cover_theme(cover,THEMES[seed%len(THEMES)])
+        self.landscape=not self.small and data.get("scene")=="nature"
         self.tint=palette[2]
         self.accent=palette[-1]
         self.bg=cairo.ImageSurface(cairo.FORMAT_RGB24,w,h)
@@ -354,6 +364,19 @@ class Scene:
         artist=data["artist"] or (data["phone"] if not data["title"] else "")
         output=data.get("output") or "Аудио"
         tv=output=="HDMI"
+        if self.landscape:
+            artwork(c,0,0,1280,palette,seed,True)
+            shade=cairo.LinearGradient(0,480,0,720)
+            shade.add_color_stop_rgba(0,.01,.02,.08,0)
+            shade.add_color_stop_rgba(1,.01,.02,.08,.92)
+            c.set_source(shade)
+            rect(c,0,480,1280,240)
+            label(c,title,640,618,34,WHITE,1050,True,"center",24)
+            label(c,artist,640,659,21,SOFT,1000,align="center")
+            self.halo=[(0,0,1280,162)]
+            self.regions=self.halo
+            self.dirty=[(0,0,w,int(self.dy+163*self.scale)+2)]
+            return
         if self.small:
             brand(c,12,16,.51,self.accent)
             n=label(c,output,309,20,10,SOFT,68,True,"right")
@@ -365,6 +388,8 @@ class Scene:
             label(c,artist,136,77,12,SOFT,174,minimum=10)
         else:
             brand(c,66,59,1,self.accent)
+            if data.get("scene")=="video":
+                label(c,data.get("movie") or "Видео",638,65,18,SOFT,340,align="center")
             n=label(c,output,1210,66,18,WHITE,172,True,"right")
             device(c,1185-n,59,.9,tv,self.accent)
             ink(c,MUTED,.46)
@@ -423,6 +448,14 @@ class Scene:
         c.set_source_surface(self.bg,0,0)
         c.paint()
         self.transform(c)
+        if self.landscape:
+            if data["playing"]:
+                for i in range(32):
+                    t=now*.18+i*19
+                    ink(c,WHITE,.38+.25*math.sin(t*3))
+                    disc(c,640+609*math.sin(t*.19),76+61*math.cos(t*.32+i),1+i%3*.45)
+            c.restore()
+            return
         if self.halo and data["playing"]:
             c.save()
             c.rectangle(0,0,640,720)
@@ -490,7 +523,7 @@ class Scene:
 
 def state_key(data):
     return tuple(data.get(k) for k in ("title","artist","album","phone","output","playing",
-                                       "control","codec","rate","cover"))
+                                       "control","codec","rate","cover","scene","movie"))
 
 
 def action(data,which):
@@ -545,9 +578,12 @@ def native(statefile,tv):
             if stamp!=last_stamp:
                 data=json.loads(statefile.read_text())
                 last_stamp=stamp
-            data["cover"]=loader.poll(data,now)
+            data["cover"]=loader.poll(data,now) if data.get("scene","cover")=="cover" or data.get("movie") in ("Клип недоступен","Клип завершён","Поиск завершён по таймауту") else None
             quiet=lite or flag.exists()
         key=state_key(data)
+        if data.get("movie")=="Клип":
+            next_frame=now+.25
+            continue
         if not scene or key!=previous:
             scene=None
             scene=Scene(data,w,h)

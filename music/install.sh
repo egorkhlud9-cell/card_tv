@@ -63,7 +63,7 @@ install -d "$app" "$HOME/.local/bin" "$(dirname "$unit")"
 if systemctl --user is-active --quiet zero-music.service; then
     systemctl --user stop zero-music.service
 fi
-install -m 0644 "$src"/{blue,route,view,bridge,covers,focus}.py "$app/"
+install -m 0644 "$src"/{blue,route,view,bridge,covers,focus,cinema}.py "$app/"
 install -m 0755 "$native"/{zero-pcm,screen.so} "$src/engine.sh" "$app/"
 mkdir -p "$app/covers"
 install -m 0755 "$src/receiver.py" "$app/receiver.py"

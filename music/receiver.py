@@ -13,12 +13,15 @@ import time
 from gi.repository import GLib, Gio
 import bridge
 import focus
+import cinema
 import blue
 from route import Audio, RUNTIME, displays, hdmi_connected, listing, pick_display, run
 
 HERE = Path(__file__).resolve().parent
 BASE = RUNTIME / "zero-music"
 STATE = BASE / "now.json"
+SCENE = BASE/"scene"
+GESTURES = bridge.CONFIG/"gestures"
 MODE = BASE / "output"
 HIDDEN = BASE / "hidden"
 AUDIO_ONLY = bridge.CONFIG/"audio-only"
@@ -171,6 +174,8 @@ def serve():
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, stop)
     screen, audio, player = Display(), Audio(), bridge.Player()
+    movie=cinema.Movie(STATE)
+    gesture=cinema.Gesture()
     background=focus.Focus()
     background.sync(False)
     buffered = bridge.ENABLED.exists()
@@ -193,6 +198,8 @@ def serve():
                 if not now:
                     background.sync(False)
                     if live:
+                        movie.stop()
+                        gesture.update(None,clock)
                         player.stop()
                         screen.stop()
                         audio.release()
@@ -237,11 +244,26 @@ def serve():
                 if ready and last_error == "no PCM":
                     last_error = None
                 stamp(now, old, clock)
+                scene=read(SCENE,"cover")
+                env=pick_display(options,tv)
+                visible=tv and plugged and env and not AUDIO_ONLY.exists() and not HIDDEN.exists()
+                if gesture.update(now if visible and GESTURES.exists() else None,clock):
+                    scene=cinema.MODES[(cinema.MODES.index(scene)+1)%3]
+                    write(SCENE,scene)
+                    print("Scene",scene,flush=True)
+                now["scene"]=scene if tv else "cover"
+                if movie.key and (scene!="video" or not visible or movie.key!=cinema.track(now)):
+                    movie.stop()
+                now["movie"]=movie.status
                 if now != old or not STATE.exists():
                     write(STATE, json.dumps(now, ensure_ascii=False))
                 old = now
                 last_check = check
-                screen.sync(pick_display(options, tv), tv, force)
+                screen.sync(env, tv, force)
+                if visible and scene=="video" and screen.proc and not HIDDEN.exists():
+                    movie.sync(now,env)
+                elif movie.key:
+                    movie.stop()
                 background.sync(tv and plugged and now["playing"] and now["active"]
                                 and audio.output=="HDMI" and screen.proc is not None)
                 time.sleep(.30)
@@ -252,6 +274,7 @@ def serve():
                     last_error = str(exc)
                 time.sleep(2)
     finally:
+        movie.stop()
         background.sync(False)
         player.stop()
         screen.stop()
@@ -312,13 +335,23 @@ def doctor():
 def main():
     parser = argparse.ArgumentParser(prog="zero-music")
     parser.add_argument("action", nargs="?", default="doctor", choices=[
-        "focus-on","focus-off","serve", "pair", "doctor", "auto", "local", "hdmi", "show", "hide", "audio-only", "lite", "full",
+        "video","cover","nature","gestures-on","gestures-off","focus-on","focus-off","serve", "pair", "doctor", "auto", "local", "hdmi", "show", "hide", "audio-only", "lite", "full",
         "play", "pause", "previous", "next", "check-sink", "covers-on", "covers-off",
         "smooth", "standard", "buffered", "pipewire", "restore", "quiet", "visual"])
     action = parser.parse_args().action
     BASE.mkdir(mode=0o700, exist_ok=True)
     if action == "serve":
         serve()
+    elif action in cinema.MODES:
+        write(SCENE,action)
+        print("TV",action)
+    elif action in ("gestures-on","gestures-off"):
+        GESTURES.parent.mkdir(parents=True,exist_ok=True)
+        if action=="gestures-on":
+            GESTURES.touch()
+        else:
+            GESTURES.unlink(missing_ok=True)
+        print(action)
     elif action in ("focus-on","focus-off"):
         if action=="focus-on":
             focus.FLAG.parent.mkdir(parents=True,exist_ok=True)
