@@ -139,6 +139,72 @@ def stream_file(state,d):
     return state.parent/("stream2-"+tag)
 
 
+class VideoLog:
+    """Expose the current extractor operation without logging URLs or headers."""
+    def __init__(self):
+        self.start=time.monotonic()
+        self.prev=None
+
+    def debug(self,msg):
+        msg=msg.lower()
+        for word in ("player api json","webpage","m3u8","challenge","player js","player config","search page","javascript"):
+            if word in msg:
+                if self.prev!=word:
+                    print("Video step",word,round(time.monotonic()-self.start,1),"s",flush=True)
+                    self.prev=word
+                return
+
+    def warning(self,msg):
+        msg=msg.lower()
+        for word in ("timed out","no formats","not available","javascript","unsupported","signature","http error","network","failed"):
+            if word in msg:
+                print("Video warning",word,flush=True)
+                break
+
+    error=warning
+
+
+def stream(ydl,vid,cached):
+    try:
+        info=ydl.extract_info("https://www.youtube.com/watch?v="+vid,download=False)
+        url=info.get("url") or ""
+        agent=(info.get("http_headers") or {}).get("User-Agent","")
+        if not valid(url):
+            print("Video no usable media URL",flush=True)
+            return None
+        print("Video format",info.get("format_id"),info.get("height"),info.get("protocol"),flush=True)
+        try:
+            cached.write_text(json.dumps([url,agent]))
+            for stale in sorted(cached.parent.glob("stream2-*"),key=lambda f:f.stat().st_mtime,reverse=True)[8:]:
+                stale.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return url,agent
+    except Exception as exc:
+        reason=re.sub(r"https?://\S+","[url]",str(exc))[:220]
+        print("Video stream failed",type(exc).__name__,reason,flush=True)
+        return None
+
+
+class SlowRequest(BaseException):
+    """Stop only a slow light extraction in the dedicated video worker."""
+
+
+def limited_stream(ydl,vid,cached):
+    def expired(*_):
+        raise SlowRequest()
+    previous=signal.signal(signal.SIGALRM,expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL,10)
+        return stream(ydl,vid,cached)
+    except SlowRequest:
+        print("Video light request exceeded 10s",flush=True)
+        return None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL,0)
+        signal.signal(signal.SIGALRM,previous)
+
+
 def fetch(state,d,mark):
     cached=stream_file(state,d)
     if cached.exists() and 0<=time.time()-cached.stat().st_mtime<600:
@@ -150,29 +216,28 @@ def fetch(state,d,mark):
         except (ValueError,OSError,TypeError):
             pass
     from yt_dlp import YoutubeDL
-    opts=dict(extract_flat="in_playlist",quiet=True,no_warnings=True,socket_timeout=6,
+    opts=dict(extract_flat="in_playlist",quiet=True,logger=VideoLog(),socket_timeout=5,
               retries=0,extractor_retries=0,noplaylist=True,
               format="bv*[height<=360][vcodec^=avc1][protocol=https]/bv*[height<=360][protocol^=m3u8]/bv*[height<=360][protocol=https]/bv*[height<=480][vcodec^=avc1][protocol^=http]")
-    with YoutubeDL(opts) as ydl:
+    # Stay on the lightweight client for the first pass, without starting Deno.
+    light=dict(opts,js_runtimes={},extractor_args={"youtube":{
+        "player_client":["visionos"],"player_skip":["js","initial_data","webpage"],
+        "skip":["dash","translated_subs"]}})
+    with YoutubeDL(light) as ydl:
         ids=candidates(ydl,d,state.parent/"ranked-ids")
         if not ids:
             sys.exit(10)
         for attempt,vid in enumerate(ids[:2]):
             print("Video selected",vid,flush=True)
             mark("fallback" if attempt else "stream")
-            try:
-                info=ydl.extract_info("https://www.youtube.com/watch?v="+vid,download=False)
-                url=info.get("url") or ""
-                agent=(info.get("http_headers") or {}).get("User-Agent","")
-                if valid(url):
-                    cached.write_text(json.dumps([url,agent]))
-                    for stale in sorted(cached.parent.glob("stream2-*"),key=lambda f:f.stat().st_mtime,reverse=True)[8:]:
-                        stale.unlink(missing_ok=True)
-                    print("Video format",info.get("format_id"),info.get("height"),flush=True)
-                    return url,agent
-            except Exception as exc:
-                reason=re.sub(r"https?://\S+","[url]",str(exc))[:220]
-                print("Video stream failed",type(exc).__name__,reason,flush=True)
+            result=limited_stream(ydl,vid,cached)
+            if result:
+                return result
+    mark("standard")
+    with YoutubeDL(opts) as ydl:
+        result=stream(ydl,ids[0],cached)
+        if result:
+            return result
     sys.exit(11)
 
 
@@ -248,14 +313,14 @@ class Movie:
             self.proc=None
             return
         if self.status!="Клип":
-            phases={"search":("Поиск клипа",15),"stream":("Загрузка видео",24),
-                    "fallback":("Другой клип",15),"mpv":("Запуск видео",10)}
+            phases={"search":("Поиск клипа",15),"stream":("Загрузка видео",17),
+                    "standard":("Обычный режим",36),"fallback":("Другой клип",14),"mpv":("Запуск видео",10)}
             phase=self.stage.read_text().strip() if self.stage.exists() else ""
             clock=time.monotonic()
             if phase in phases and phase!=self.phase:
                 self.phase,self.phase_at=phase,clock
                 self.status=phases[phase][0]
-            if clock-self.phase_at>phases[self.phase][1] or clock-self.start>40:
+            if clock-self.phase_at>phases[self.phase][1] or clock-self.start>60:
                 print("Video timeout",self.phase,round(clock-self.start,1),"s",flush=True)
                 self.stop()
                 if self.phase=="mpv":

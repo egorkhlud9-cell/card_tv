@@ -114,3 +114,16 @@ class MovieTests(unittest.TestCase):
             self.assertEqual(cmd[0],"seek")
             self.assertAlmostEqual(cmd[1],52,delta=.1)
             self.assertEqual(cmd[2],"absolute+exact")
+
+    def test_slow_light_client_fallback(self):
+        from contextlib import nullcontext
+        module=Mock()
+        ydl=Mock()
+        module.YoutubeDL.side_effect=[nullcontext(ydl),nullcontext(ydl)]
+        ydl.extract_info.side_effect=[{"entries":[H]},cinema.SlowRequest(),{"url":"https://r1.googlevideo.com/video"}]
+        with tempfile.TemporaryDirectory() as folder,patch.dict("sys.modules",{"yt_dlp":module}):
+            stages=[]
+            cinema.fetch(Path(folder)/"now",D,stages.append)
+            self.assertEqual(stages,["stream","standard"])
+            self.assertEqual(module.YoutubeDL.call_args_list[0].args[0]["js_runtimes"],{})
+            self.assertNotIn("js_runtimes",module.YoutubeDL.call_args_list[1].args[0])
