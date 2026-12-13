@@ -8,6 +8,7 @@
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -185,7 +186,8 @@ int zm_wait(int timeout) {
 /* Return the backing size, keeping the desktop at its original resolution. */
 int zm_size(int w,int h,int can_scale,int *dims) {
     if (w<=0 || h<=0 || w>8192 || h>8192) return -1;
-    double k=can_scale ? fmin(1.0,fmin(1280.0/w,720.0/h)) : 1;
+    double scale=getenv("ZERO_LITE") ? 0.625 : 1.0;
+    double k=can_scale ? fmin(1.0,fmin(1280.0*scale/w,720.0*scale/h)) : 1;
     dims[0]=(int)lround(w*k); dims[1]=(int)lround(h*k);
     return dims[0]>0 && dims[1]>0 && dims[0]*dims[1]<=2304000 ? 0 : -1;
 }
