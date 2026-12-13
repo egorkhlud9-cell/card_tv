@@ -10,7 +10,7 @@ if (-not (Test-Path $python)) {
     else { python -m venv "$dir\venv" }
     if ($LASTEXITCODE -ne 0) { throw 'Python 3.11+ required' }
 }
-& $python -m pip install --disable-pip-version-check --only-binary=:all: --upgrade yt-dlp yt-dlp-ejs deno
+& $python -m pip install --disable-pip-version-check --only-binary=:all: --upgrade yt-dlp yt-dlp-ejs deno pillow
 if ($LASTEXITCODE -ne 0) { throw 'Video dependencies could not be installed' }
 foreach ($name in 'video-link.py','cinema.py','covers.py') {
     Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/egorkhlud9-cell/card_tv/zero-music/music/$name" -OutFile "$dir\$name"

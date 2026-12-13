@@ -9,6 +9,12 @@ test -f "$app/receiver.py" && grep -q '^class VideoGuard' receiver.py || {
     echo 'Нужна версия с защитой звука. Сначала запусти recover.sh.' >&2
     exit 1
 }
+if [[ "${1:-}" == "--skip" ]]; then
+    [[ "${2:-}" =~ ^[a-zA-Z0-9_-]{11}$ ]] || { echo "Invalid YouTube ID"; exit 1; }
+    mkdir -p "$HOME/.config/zero-music/skip-clips"
+    touch "$HOME/.config/zero-music/skip-clips/$2"
+    echo "Пропускаю $2"
+fi
 "$cli" cover
 if ! command -v mpv >/dev/null || ! "$bin/python" -c 'import yt_dlp' 2>/dev/null; then
     bash "$src/video-install.sh"
@@ -19,6 +25,7 @@ for file in cinema.py video-link.py; do
     install -m 644 "$src/$file" "$file.new"
     mv -f "$file.new" "$file"
 done
+install -m 755 "$src/next-clip.sh" "$HOME/.local/bin/zero-next-clip"
 mpv --version | head -1 || true
 "$bin/yt-dlp" --version
 "$bin/deno" --version | head -1 || true

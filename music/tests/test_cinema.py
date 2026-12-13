@@ -10,6 +10,11 @@ D=dict(title="Moon",artist="Band",playing=True,duration=210000,anchor=0,since=0)
 H=dict(id="abcdef12345",title="Band - Moon (Official Music Video)",duration=215)
 
 class MovieTests(unittest.TestCase):
+    def setUp(self):
+        self.preview=patch("cinema.moving_preview",return_value=True)
+        self.frame=self.preview.start()
+        self.addCleanup(self.preview.stop)
+
     def test_select(self):
         for bad in (dict(H,duration=400),dict(H,title="Band - Moon Lyrics"),dict(H,id="../bad"),dict(H,title="Other Moon")):
             self.assertIsNone(cinema.choose([bad],D))
