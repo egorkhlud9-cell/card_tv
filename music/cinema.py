@@ -205,16 +205,49 @@ def limited_stream(ydl,vid,cached):
         signal.signal(signal.SIGALRM,previous)
 
 
+def hot(state,d):
+    cached=stream_file(state,d)
+    try:
+        if 0<=time.time()-cached.stat().st_mtime<600:
+            url,agent=json.loads(cached.read_text())
+            if valid(url) and isinstance(agent,str) and (not agent or agent.isprintable()):
+                return url,agent
+    except (ValueError,OSError,TypeError,AttributeError):
+        pass
+    return None
+
+
+def local_clip(d):
+    # Only use a regular clip under the user's own media directory.
+    root=Path.home()/".local/share/zero-music/videos"
+    stem=(d["artist"]+" - "+d["title"]).replace("/","_")
+    if len(stem.encode())<240:
+        for ext in (".mp4",".webm",".mkv"):
+            path=root/(stem+ext)
+            if path.is_file() and not path.is_symlink():
+                return str(path)
+
+
 def fetch(state,d,mark):
     cached=stream_file(state,d)
-    if cached.exists() and 0<=time.time()-cached.stat().st_mtime<600:
-        try:
-            url,agent=json.loads(cached.read_text())
-            if valid(url):
-                mark("cached")
-                return url,agent
-        except (ValueError,OSError,TypeError):
-            pass
+    result=hot(state,d)
+    if result:
+        mark("cached")
+        return result
+    remote=state.parent/"pc-video"
+    try:
+        use_pc=time.time()-remote.stat().st_mtime<8
+    except FileNotFoundError:
+        use_pc=False
+    if use_pc:
+        mark("stream")
+        until=time.monotonic()+14
+        while remote.exists() and time.monotonic()<until:
+            result=hot(state,d)
+            if result:
+                return result
+            time.sleep(.15)
+        sys.exit(11)
     from yt_dlp import YoutubeDL
     opts=dict(extract_flat="in_playlist",quiet=True,logger=VideoLog(),socket_timeout=5,
               retries=0,extractor_retries=0,noplaylist=True,
@@ -223,16 +256,35 @@ def fetch(state,d,mark):
     light=dict(opts,js_runtimes={},extractor_args={"youtube":{
         "player_client":["visionos"],"player_skip":["js","initial_data","webpage"],
         "skip":["dash","translated_subs"]}})
+    # The desktop helper can afford the full extractor on the first attempt.
+    desktop=os.environ.get("ZERO_MUSIC_DESKTOP")=="1"
+    if desktop:
+        light=opts
+    else:
+        # Keep the lightweight attempt on a single IP family. Avoid dual-stack
+        # delays on the onboard Wi-Fi. Leave the normal retry unrestricted.
+        light.update(source_address="0.0.0.0",socket_timeout=4)
+        light["extractor_args"]["youtube"]["player_skip"]=["js","initial_data"]
+
     with YoutubeDL(light) as ydl:
-        ids=candidates(ydl,d,state.parent/"ranked-ids")
+        try:
+            ids=candidates(ydl,d,state.parent/"ranked-ids")
+        except Exception as exc:
+            if desktop:
+                raise
+            print("Video search retry",type(exc).__name__,flush=True)
+            with YoutubeDL(opts) as retry:
+                ids=candidates(retry,d,state.parent/"ranked-ids")
         if not ids:
             sys.exit(10)
         for attempt,vid in enumerate(ids[:2]):
             print("Video selected",vid,flush=True)
             mark("fallback" if attempt else "stream")
-            result=limited_stream(ydl,vid,cached)
+            result=(stream if desktop else limited_stream)(ydl,vid,cached)
             if result:
                 return result
+    if desktop:
+        sys.exit(11)
     mark("standard")
     with YoutubeDL(opts) as ydl:
         result=stream(ydl,ids[0],cached)
@@ -248,13 +300,22 @@ def resolve(state):
         print("Video",name,round(time.monotonic()-begin,2),"s",flush=True)
         (state.parent/"video-stage").write_text(name)
     d=json.loads(state.read_text())
-    url,agent=fetch(state,d,mark)
+    local=local_clip(d)
+    if local:
+        print("Video local",flush=True)
+        url,agent=local,""
+    else:
+        url,agent=fetch(state,d,mark)
     mark("mpv")
     d=json.loads(state.read_text())
+    if not local and time.monotonic()-begin>1:
+        print("Video resolved",round(time.monotonic()-begin,2),"s",flush=True)
     args=["mpv","--no-config","--fs-screen-name=HDMI-A-1","--no-ytdl","--no-audio","--fs","--no-osc","--osd-level=0",
           "--no-input-default-bindings","--cache=yes","--cache-pause=no","--network-timeout=6","--demuxer-max-bytes=2MiB",
-          "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--really-quiet",
+          "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--really-quiet","--framedrop=vo",
           "--start=%.2f"%position(d),"--input-ipc-server="+str(state.parent/"movie.sock")]
+    if os.environ.get("WAYLAND_DISPLAY"):
+        args.extend(["--vo=wlshm,gpu"])
     if d.get("duration"):
         args.append("--end=%.3f"%(d["duration"]/1000))
     if agent and agent.isprintable():
@@ -262,6 +323,7 @@ def resolve(state):
     if not d["playing"]:
         args.append("--pause")
     os.execvp("mpv",args+["--",url])
+
 
 
 class Movie:

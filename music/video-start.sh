@@ -1,0 +1,56 @@
+#!/bin/bash
+set -euo pipefail
+src="$(cd -- "$(dirname -- "$0")" && pwd)"
+app="$HOME/.local/share/zero-music"
+bin="$HOME/.local/share/zero-music-video/bin"
+cli="$HOME/.local/bin/zero-music"
+cd "$app"
+test -f "$app/receiver.py" && grep -q '^class VideoGuard' receiver.py || {
+    echo 'Нужна версия с защитой звука. Сначала запусти recover.sh.' >&2
+    exit 1
+}
+"$cli" cover
+if ! command -v mpv >/dev/null || ! "$bin/python" -c 'import yt_dlp' 2>/dev/null; then
+    bash "$src/video-install.sh"
+fi
+mkdir -p videos
+for file in cinema.py video-link.py; do
+    "$bin/python" -B -c 'import sys;compile(open(sys.argv[1]).read(),sys.argv[1],"exec")' "$src/$file"
+    install -m 644 "$src/$file" "$file.new"
+    mv -f "$file.new" "$file"
+done
+mpv --version | head -1 || true
+"$bin/yt-dlp" --version
+"$bin/deno" --version | head -1 || true
+"$cli" lite
+"$cli" covers-on
+sleep 1
+since=$(date '+%Y-%m-%d %H:%M:%S')
+"$cli" video
+echo 'Оставь одну песню включённой. Проверяю запуск клипа.'
+/usr/bin/python3 -B - <<'PY'
+import os,json,time
+from pathlib import Path
+state=Path(os.environ.get("XDG_RUNTIME_DIR",f"/run/user/{os.getuid()}"))/"zero-music/now.json"
+last=None
+start=time.monotonic()
+while time.monotonic()-start<63:
+    try:
+        d=json.loads(state.read_text())
+    except (OSError,ValueError):
+        d={}
+    elapsed=time.monotonic()-start
+    status=d.get("movie") or ("Ожидание музыки" if not d.get("playing") else "Проверка буфера")
+    if status!=last:
+        print(f"{elapsed:.1f} с · {status}",flush=True)
+        last=status
+    if status=="Клип":
+        break
+    if elapsed>3 and d.get("scene")=="cover" and d.get("tv"):
+        break
+    if elapsed>6 and not d.get("playing"):
+        print("Запусти песню на телефоне. Режим уже выбран.")
+        break
+    time.sleep(.4)
+PY
+journalctl --user -u zero-music.service --since "$since" --no-pager -o cat | grep -E 'Video|PCM empty|Receiver:|mpv:' | tail -22 || true
