@@ -127,3 +127,14 @@ class MovieTests(unittest.TestCase):
             self.assertEqual(stages,["stream","standard"])
             self.assertEqual(module.YoutubeDL.call_args_list[0].args[0]["js_runtimes"],{})
             self.assertNotIn("js_runtimes",module.YoutubeDL.call_args_list[1].args[0])
+
+    def test_audio_guard(self):
+        from receiver import VideoGuard
+        g=VideoGuard()
+        ok=dict(queue=240,empty=0)
+        self.assertEqual(g.check(D,0,ok,False),"wait")
+        self.assertEqual(g.check(D,2,ok,False),"play")
+        self.assertEqual(g.check(D,3,dict(ok,empty=1),True),"stop")
+        self.assertEqual(g.check(dict(D,title="New"),4,ok,False),"wait")
+        self.assertEqual(g.check(D,6,dict(ok,queue=0),True),"stop")
+        self.assertEqual(g.check(dict(D,playing=False),7,None,True),"play")

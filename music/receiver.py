@@ -164,6 +164,41 @@ class Watch:
         return (self.now.copy() if self.now else None), self.pcm
 
 
+class VideoGuard:
+    """Let PCM settle before starting a search. Never retry a failed movie in a loop."""
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.key=self.since=self.empty=None
+
+    def check(self,now,clock,stats,running):
+        key=cinema.track(now)
+        if self.key!=key:
+            self.reset()
+            self.key=key
+        if not now["playing"]:
+            self.empty=self.since=None
+            return "play" if running else "wait"
+        if stats is not None:
+            if self.empty is not None and stats["empty"]!=self.empty:
+                self.since=None
+                if running:
+                    return "stop"
+            self.empty=stats["empty"]
+            if stats["queue"]<65:
+                self.since=None
+                return "stop" if running else "wait"
+        elif now.get("buffered") or bridge.ENABLED.exists():
+            self.since=None
+            return "stop" if running else "wait"
+        if running:
+            return "play"
+        if self.since is None:
+            self.since=clock
+        return "play" if clock-self.since>=2 else "wait"
+
+
 def serve():
     running = True
 
@@ -175,6 +210,7 @@ def serve():
         signal.signal(sig, stop)
     screen, audio, player = Display(), Audio(), bridge.Player()
     movie=cinema.Movie(STATE)
+    guard=VideoGuard()
     gesture=cinema.Gesture()
     background=focus.Focus()
     background.sync(False)
@@ -199,6 +235,7 @@ def serve():
                     background.sync(False)
                     if live:
                         movie.stop()
+                        guard.reset()
                         gesture.update(None,clock)
                         player.stop()
                         screen.stop()
@@ -254,16 +291,31 @@ def serve():
                 now["scene"]=scene if tv else "cover"
                 if movie.key and (scene!="video" or not visible or movie.key!=cinema.track(now)):
                     movie.stop()
-                now["movie"]=movie.status
+                now["movie"]=movie.status if scene=="video" else ""
                 if now != old or not STATE.exists():
                     write(STATE, json.dumps(now, ensure_ascii=False))
                 old = now
                 last_check = check
                 screen.sync(env, tv, force)
                 if visible and scene=="video" and screen.proc and not HIDDEN.exists():
-                    movie.sync(now,env)
-                elif movie.key:
-                    movie.stop()
+                    try:
+                        decision=guard.check(now,clock,bridge.meter() if buffered else None,movie.proc is not None)
+                        if decision=="play":
+                            movie.sync(now,env)
+                        if decision=="stop" or (movie.key and movie.proc is None):
+                            print("Video → cover",decision,movie.status,flush=True)
+                            write(SCENE,"cover")
+                            movie.stop()
+                            guard.reset()
+                    except Exception as exc:
+                        print("Video → cover",type(exc).__name__,flush=True)
+                        write(SCENE,"cover")
+                        movie.stop()
+                        guard.reset()
+                else:
+                    guard.reset()
+                    if movie.key:
+                        movie.stop()
                 background.sync(tv and plugged and now["playing"] and now["active"]
                                 and audio.output=="HDMI" and screen.proc is not None)
                 time.sleep(.30)
