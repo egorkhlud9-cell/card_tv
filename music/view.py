@@ -492,7 +492,8 @@ def action(data,which):
 
 def native(statefile,tv):
     import ctypes as ct
-    import bridge
+    config=Path.home()/".config/zero-music"
+    lite=bool(os.environ.get("ZERO_LITE"))
     import covers
     lib=ct.CDLL(str(Path(__file__).with_name("screen.so")))
     dims=(ct.c_int*2)()
@@ -511,14 +512,14 @@ def native(statefile,tv):
     scene=data=previous=None
     last_stamp=last_tick=next_check=0
     quiet=False
-    flag=bridge.CONFIG/"quiet"
+    flag=config/"quiet"
     while True:
         event=lib.zm_wait(max(0,min(250,int((last_tick+.20-time.monotonic())*1000))) if scene else 0)
         if event<0:
             return 0 if event==-1 else 3
         if data and event:
-            if event==7:
-                bridge.CONFIG.mkdir(exist_ok=True,parents=True)
+            if event==7 and not lite:
+                config.mkdir(exist_ok=True,parents=True)
                 if flag.exists():
                     flag.unlink()
                 else:
@@ -540,7 +541,7 @@ def native(statefile,tv):
                 data=json.loads(statefile.read_text())
                 last_stamp=stamp
             data["cover"]=loader.poll(data,now)
-            quiet=flag.exists()
+            quiet=lite or flag.exists()
         key=state_key(data)
         if not scene or key!=previous:
             scene=None
@@ -550,6 +551,7 @@ def native(statefile,tv):
             last_paint=None
         levels=None
         if data.get("buffered") and data["playing"] and not quiet:
+            import bridge
             sample=bridge.meter()
             if sample:
                 levels=sample["levels"]
