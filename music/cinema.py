@@ -515,7 +515,8 @@ def resolve(state,refresh=None):
         url,agent=fetch(state,d,mark)
     mark("mpv")
     if local:
-        return os.execvp("mpv",player_args(state,d,url,agent))
+        args=player_args(state,d,url,agent)
+        return os.execvp(args[0],args)
     if time.monotonic()-begin>1:
         print("Video resolved",round(time.monotonic()-begin,2),"s",flush=True)
     plan=[track(d),url,agent,None,int(bool(refresh))]
@@ -537,6 +538,12 @@ def resolve(state,refresh=None):
         os.close(fd)
 
 
+def native_film():
+    return (bool(os.environ.get("WAYLAND_DISPLAY")) and
+            Path(__file__).with_name("film.py").is_file() and
+            (Path.home()/".config/zero-music/native-film").is_file())
+
+
 def player_args(state,d,url,agent):
     args=["mpv","--no-config","--fs-screen-name=HDMI-A-1","--no-ytdl","--no-audio","--fs","--no-osc","--osd-level=0",
           "--no-input-default-bindings","--cache=yes","--cache-pause=no","--network-timeout=4","--demuxer-max-bytes=2MiB",
@@ -550,6 +557,8 @@ def player_args(state,d,url,agent):
         args.append("--user-agent="+agent)
     if not d["playing"]:
         args.append("--pause")
+    if native_film():
+        args[:1]=[sys.executable,"-BS",str(Path(__file__).with_name("film.py"))]
     return args+["--",url]
 
 
@@ -584,11 +593,16 @@ def run_mpv(args,state):
     with subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc, selectors.DefaultSelector() as selector:
         selector.register(proc.stdout,selectors.EVENT_READ)
         log=bytearray()
-        deadline=time.monotonic()+7
+        native=len(args)>2 and args[2].endswith("/film.py")
+        deadline=time.monotonic()+(13 if native else 7)
+        extended=False
         while proc.poll() is None:
+            if native and deadline and not extended and time.monotonic()>deadline-7:
+                (state.parent/"video-stage").write_text("stream")
+                extended=True
             if deadline and time.monotonic()>=deadline:
                 try:
-                    ready=json.loads(state.read_text()).get("movie")=="Клип"
+                    ready=not native and json.loads(state.read_text()).get("movie")=="Клип"
                 except (OSError,ValueError):
                     ready=False
                 if not ready:
@@ -601,6 +615,9 @@ def run_mpv(args,state):
                 if not chunk:
                     selector.unregister(proc.stdout)
                 log.extend(chunk[:16384-len(log)])
+                if native and deadline and b"ZERO_FRAME " in log:
+                    deadline=None
+                    print("Video fullscreen first frame",flush=True)
         log.extend(proc.stdout.read(16384-len(log)))
         return subprocess.CompletedProcess(args,proc.returncode,bytes(log))
 
@@ -627,11 +644,13 @@ def play(state,plan):
             return 0
         reason=failure_reason(result.stdout.decode(errors="replace"))
         print("Video mpv exit",result.returncode,reason,round(elapsed,2),"s",flush=True)
-        if attempt or elapsed>10 or result.returncode<0 or reason in ("display","mpv option"):
+        if attempt or elapsed>15 or result.returncode<0 or reason in ("display","mpv option"):
             stream_file(state,d).unlink(missing_ok=True)
             return result.returncode
         if result.returncode==124:
-            (state.parent/"video-stage").write_text("stream")
+            (state.parent/"video-stage").write_text("mpv" if native_film() else "stream")
+            if native_film():
+                time.sleep(.65)
         if not backup:
             cache=stream_file(state,d)
             vid=preferred(d)

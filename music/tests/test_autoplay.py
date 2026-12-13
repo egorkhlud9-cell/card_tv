@@ -88,3 +88,11 @@ class Autoplay(unittest.TestCase):
             result=cinema.run_mpv([sys.executable,"-c","import time; time.sleep(20)"],state)
             self.assertEqual(result.returncode,124)
             self.assertEqual(cinema.failure_reason(result.stdout.decode()),"first frame timeout")
+
+    def test_native_video_preserves_sync_and_mute(self):
+        with patch("cinema.native_film",return_value=True),patch.dict("os.environ",{"WAYLAND_DISPLAY":"wayland-1"}):
+            argv=cinema.player_args(Path("session/now.json"),SONG,"movie.mp4","")
+            self.assertTrue(argv[2].endswith("/film.py"))
+            self.assertIn("--input-ipc-server=session/movie.sock",argv)
+            self.assertIn("--no-audio",argv)
+            self.assertEqual(argv[-1],"movie.mp4")
