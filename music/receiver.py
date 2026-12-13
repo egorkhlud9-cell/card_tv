@@ -20,6 +20,8 @@ BASE = RUNTIME / "zero-music"
 STATE = BASE / "now.json"
 MODE = BASE / "output"
 HIDDEN = BASE / "hidden"
+AUDIO_ONLY = bridge.CONFIG/"audio-only"
+LITE = bridge.CONFIG/"lite"
 REOPEN = BASE / "show"
 ERRORS = (GLib.Error, OSError, RuntimeError, ValueError, subprocess.TimeoutExpired)
 
@@ -95,16 +97,18 @@ class Display:
         if force:
             HIDDEN.unlink(missing_ok=True)
             self.retry = 0
-        if not env or HIDDEN.exists():
+        if not env or HIDDEN.exists() or AUDIO_ONLY.exists():
             self.stop()
             return
-        key = (env["WAYLAND_DISPLAY"], tv)
+        key = (env["WAYLAND_DISPLAY"], tv, LITE.exists())
         if self.proc and key == self.key:
             return
         if time.monotonic() < self.retry:
             return
         self.stop()
         self.key = key
+        if key[2]:
+            env=dict(env,ZERO_LITE="1")
         if self.failures>=2:
             env=dict(env,ZERO_USE_GTK="1")
         print("Player →", key[0], "TV" if tv else "LCD", flush=True)
@@ -299,7 +303,7 @@ def doctor():
 def main():
     parser = argparse.ArgumentParser(prog="zero-music")
     parser.add_argument("action", nargs="?", default="doctor", choices=[
-        "serve", "pair", "doctor", "auto", "local", "hdmi", "show", "hide",
+        "serve", "pair", "doctor", "auto", "local", "hdmi", "show", "hide", "audio-only", "lite", "full",
         "play", "pause", "previous", "next", "check-sink", "covers-on", "covers-off",
         "smooth", "standard", "buffered", "pipewire", "restore", "quiet", "visual"])
     action = parser.parse_args().action
@@ -330,10 +334,25 @@ def main():
     elif action in ("auto", "local", "hdmi"):
         write(MODE, action)
         print("Режим", action)
+    elif action == "audio-only":
+        bridge.CONFIG.mkdir(parents=True,exist_ok=True)
+        AUDIO_ONLY.touch()
+        REOPEN.unlink(missing_ok=True)
+        print("Только звук. Вернуть экран — zero-music show")
+    elif action in ("lite","full"):
+        bridge.CONFIG.mkdir(parents=True,exist_ok=True)
+        if action=="lite":
+            LITE.touch()
+        else:
+            LITE.unlink(missing_ok=True)
+        AUDIO_ONLY.unlink(missing_ok=True)
+        REOPEN.touch()
+        print("ZERO Music",action)
     elif action == "hide":
         REOPEN.unlink(missing_ok=True)
         HIDDEN.touch()
     elif action == "show":
+        AUDIO_ONLY.unlink(missing_ok=True)
         REOPEN.touch()
     else:
         bus = blue.system_bus()
