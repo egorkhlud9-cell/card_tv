@@ -288,6 +288,26 @@ class VideoLog:
     error=warning
 
 
+def backup_format(info):
+    # Reuse the manifest already fetched by yt-dlp. Prefer another transport.
+    def hls(f):
+        return str(f.get("protocol","")).startswith("m3u8")
+    choices=[]
+    for f in info.get("formats") or ():
+        url=f.get("url") or ""
+        height=f.get("height") or 0
+        if (url==info["url"] or not valid(url) or f.get("has_drm")
+                or not 0<height<=480 or not str(f.get("vcodec")).startswith("avc1")
+                or not (hls(f) or f.get("protocol")=="https")):
+            continue
+        score=(hls(f)!=hls(info),height<=360, -abs(360-height),f.get("acodec")=="none")
+        choices.append((score,f))
+    if choices:
+        f=max(choices,key=lambda item:item[0])[1]
+        headers=f.get("http_headers") or info.get("http_headers") or {}
+        return [f["url"],headers.get("User-Agent",""),"HLS" if hls(f) else "HTTPS",f["height"]]
+
+
 def stream(ydl,vid,cached):
     try:
         info=ydl.extract_info("https://www.youtube.com/watch?v="+vid,download=False)
@@ -301,7 +321,7 @@ def stream(ydl,vid,cached):
             return None
         print("Video format",info.get("format_id"),info.get("height"),info.get("protocol"),flush=True)
         try:
-            cached.write_text(json.dumps([url,agent,vid]))
+            cached.write_text(json.dumps([url,agent,vid,backup_format(info)]))
             for stale in sorted(cached.parent.glob("stream3-*"),key=lambda f:f.stat().st_mtime,reverse=True)[8:]:
                 stale.unlink(missing_ok=True)
         except OSError:
@@ -441,12 +461,33 @@ def resolve(state):
     else:
         url,agent=fetch(state,d,mark)
     mark("mpv")
-    d=json.loads(state.read_text())
-    if not local and time.monotonic()-begin>1:
+    if local:
+        return os.execvp("mpv",player_args(state,d,url,agent))
+    if time.monotonic()-begin>1:
         print("Video resolved",round(time.monotonic()-begin,2),"s",flush=True)
+    plan=[track(d),url,agent,None]
+    try:
+        record=json.loads(stream_file(state,d).read_text())
+        if len(record)>3 and record[0]==url:
+            plan[3]=record[3]
+    except (OSError,ValueError,TypeError,KeyError):
+        pass
+    # Release the extractor before decoding. Keep signed links out of logs.
+    fd=os.memfd_create("clip")
+    with os.fdopen(fd,"w",closefd=False) as out:
+        json.dump(plan,out)
+    os.lseek(fd,0,0)
+    os.set_inheritable(fd,True)
+    try:
+        os.execv(sys.executable,[sys.executable,"-BS",__file__,"--play",str(state),str(fd)])
+    finally:
+        os.close(fd)
+
+
+def player_args(state,d,url,agent):
     args=["mpv","--no-config","--fs-screen-name=HDMI-A-1","--no-ytdl","--no-audio","--fs","--no-osc","--osd-level=0",
-          "--no-input-default-bindings","--cache=yes","--cache-pause=no","--network-timeout=6","--demuxer-max-bytes=2MiB",
-          "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--really-quiet","--framedrop=vo",
+          "--no-input-default-bindings","--cache=yes","--cache-pause=no","--network-timeout=4","--demuxer-max-bytes=2MiB",
+          "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--no-input-terminal","--terminal=yes","--msg-level=all=error","--framedrop=vo",
           "--start=%.2f"%position(d),"--input-ipc-server="+str(state.parent/"movie.sock")]
     if os.environ.get("WAYLAND_DISPLAY"):
         args.extend(["--vo=wlshm,gpu"])
@@ -456,7 +497,76 @@ def resolve(state):
         args.append("--user-agent="+agent)
     if not d["playing"]:
         args.append("--pause")
-    os.execvp("mpv",args+["--",url])
+    return args+["--",url]
+
+
+def failure_reason(output):
+    # Never forward signed URLs or headers from ffmpeg/mpv into journald.
+    match=re.search(r"(?i)\b(?:HTTP(?: error|/1\.[01])?|server returned)\s*([45]\d\d)\b",output)
+    if match:
+        return "HTTP "+match[1]
+    for pattern,label in [
+        ("timed out|timeout","network timeout"),
+        ("resolve host|name resolution|nodename","DNS"),
+        ("wayland|video output|vo/|wlshm","display"),
+        ("decoder|decode video","decoder"),
+        ("seek","seek"),
+        ("tls|certificate","TLS"),
+        ("invalid data|file format|demux","demux"),
+        ("option .*not found|error parsing option","mpv option"),
+        ("failed to open|cannot open","open failed")]:
+        if re.search(pattern,output,re.I):
+            return label
+    return "unknown"
+
+
+def run_mpv(args):
+    with subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc:
+        log=bytearray()
+        while chunk:=proc.stdout.read(4096):
+            log.extend(chunk[:16384-len(log)])
+        return subprocess.CompletedProcess(args,proc.wait(),bytes(log))
+
+
+def play(state,plan):
+    key,url,agent,backup=plan
+    for attempt in range(2):
+        d=json.loads(state.read_text())
+        if list(track(d))!=key:
+            return 0
+        if d.get("duration") and position(d)>=d["duration"]/1000:
+            print("Video track ended",flush=True)
+            return 0
+        if not valid(url):
+            return 11
+        sock=state.parent/"movie.sock"
+        sock.unlink(missing_ok=True)
+        args=player_args(state,d,url,agent)
+        print("Video mpv attempt",attempt+1,"at",round(position(d),1),"s",flush=True)
+        start=time.monotonic()
+        result=run_mpv(args)
+        elapsed=time.monotonic()-start
+        if not result.returncode:
+            return 0
+        reason=failure_reason(result.stdout.decode(errors="replace"))
+        print("Video mpv exit",result.returncode,reason,round(elapsed,2),"s",flush=True)
+        if attempt or not backup or elapsed>10 or result.returncode<0 or reason in ("display","mpv option"):
+            stream_file(state,d).unlink(missing_ok=True)
+            return result.returncode
+        url,agent,protocol,height=backup
+        print("Video retry same clip",protocol,height,flush=True)
+        (state.parent/"video-stage").write_text("stream")
+        # Prefer the alternate on replay, without extending the signed URL lifetime.
+        cache=stream_file(state,d)
+        try:
+            stamp=cache.stat().st_mtime
+            record=json.loads(cache.read_text())
+            if record[3]==backup:
+                cache.write_text(json.dumps([url,agent,record[2],None]))
+                os.utime(cache,(stamp,stamp))
+        except (OSError,ValueError,IndexError,TypeError,KeyError):
+            pass
+
 
 
 
@@ -573,6 +683,10 @@ class Movie:
 
 if __name__=="__main__":
     try:
+        if sys.argv[1]=="--play":
+            with os.fdopen(int(sys.argv[3])) as src:
+                plan=json.load(src)
+            sys.exit(play(Path(sys.argv[2]),plan))
         resolve(Path(sys.argv[1]))
     except ImportError:
         sys.exit(13)

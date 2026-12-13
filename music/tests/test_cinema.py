@@ -36,12 +36,14 @@ class MovieTests(unittest.TestCase):
         ydl=Mock()
         module.YoutubeDL.return_value=nullcontext(ydl)
         ydl.extract_info.side_effect=[{"entries":[H]},{"url":"https://r1.googlevideo.com/video"}]
-        with tempfile.TemporaryDirectory() as d,patch("cinema.os.nice"),patch("cinema.os.execvp") as execute,patch.dict("sys.modules",{"yt_dlp":module}):
+        with tempfile.TemporaryDirectory() as d,patch("cinema.os.nice"),patch("cinema.os.execv") as execute,patch.dict("sys.modules",{"yt_dlp":module}):
             f=Path(d)/"now.json"
             f.write_text(json.dumps(D))
             cinema.resolve(f)
-            self.assertIn("--no-audio",execute.call_args.args[1])
-            self.assertIn("--end=210.000",execute.call_args.args[1])
+            self.assertIn("--play",execute.call_args.args[1])
+            args=cinema.player_args(f,D,"https://r1.googlevideo.com/video","")
+            self.assertIn("--no-audio",args)
+            self.assertIn("--end=210.000",args)
             self.assertIn("height<=360",module.YoutubeDL.call_args.args[0]["format"])
 
     def test_dynasty(self):
@@ -143,3 +145,41 @@ class MovieTests(unittest.TestCase):
         self.assertEqual(g.check(dict(D,title="New"),4,ok,False),"wait")
         self.assertEqual(g.check(D,6,dict(ok,queue=0),True),"stop")
         self.assertEqual(g.check(dict(D,playing=False),7,None,True),"play")
+
+class PlaybackTests(unittest.TestCase):
+    def test_retry(self):
+        import subprocess
+        import io
+        url="https://r1.googlevideo.com/test"
+        alt="https://manifest.googlevideo.com/secret"
+        hls=dict(url=alt,height=360,protocol="m3u8_native",vcodec="avc1.42")
+        info=dict(url=url,protocol="https",formats=[dict(hls,height=720),dict(hls,url="https://example.org"),hls])
+        backup=cinema.backup_format(info)
+        self.assertEqual(backup,[alt,"","HLS",360])
+        d=dict(D,playing=False,anchor=20000)
+        with tempfile.TemporaryDirectory() as tmp,patch("cinema.run_mpv") as run,patch("sys.stdout",new_callable=io.StringIO) as log:
+            state=Path(tmp)/"now.json"
+            state.write_text(json.dumps(d))
+            cache=cinema.stream_file(state,d)
+            cache.write_text(json.dumps([url,"",H["id"],backup]))
+            def launch(args,**kw):
+                self.assertIn("--no-audio",args)
+                if args[-1]==url:
+                    state.write_text(json.dumps(dict(d,anchor=26000)))
+                    return subprocess.CompletedProcess(args,2,b"HTTP error 403 secret")
+                self.assertEqual(args[-1],alt)
+                self.assertIn("--start=26.00",args)
+                return subprocess.CompletedProcess(args,0,b"")
+            run.side_effect=launch
+            self.assertEqual(cinema.play(state,[list(cinema.track(d)),url,"",backup]),0)
+            self.assertEqual(run.call_count,2)
+            self.assertIn("HTTP 403",log.getvalue())
+            self.assertNotIn("secret",log.getvalue())
+            self.assertEqual(cinema.hot(state,d),(alt,""))
+
+    def test_skip_changed_track(self):
+        with tempfile.TemporaryDirectory() as tmp,patch("cinema.run_mpv") as run:
+            state=Path(tmp)/"now.json"
+            state.write_text(json.dumps(dict(D,title="Next")))
+            self.assertEqual(cinema.play(state,[list(cinema.track(D)),"","",None]),0)
+            run.assert_not_called()
