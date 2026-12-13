@@ -607,6 +607,14 @@ def native(statefile,tv):
     for i in range(2):
         mem=(ct.c_ubyte*(w*h*4)).from_address(lib.zm_pixels(i))
         buffers.append(cairo.ImageSurface.create_for_data(mem,cairo.FORMAT_RGB24,w,h,w*4))
+    panel=None
+    if tv and hasattr(lib,"zm_video_show"):
+        import atexit
+        import signal
+        from film import Panel
+        panel=Panel(lib,statefile)
+        atexit.register(panel.sync,{})
+        signal.signal(signal.SIGTERM,lambda *_: sys.exit(0))
     versions=[0,0]
     generation=0
     from weather import Widgets
@@ -618,12 +626,17 @@ def native(statefile,tv):
     quiet=False
     flag=config/"quiet"
     while True:
-        event=lib.zm_wait(max(0,min(250,math.ceil((next_frame-time.monotonic())*1000))))
+        # Poll shared slots only for active video. Wayland also wakes on release.
+        delay=6 if panel and panel.live and data["playing"] else 250
+        event=lib.zm_wait(max(0,min(delay,math.ceil((next_frame-time.monotonic())*1000))))
         if event<0:
             return 0 if event==-1 else 3
         if data and event==1:
             action(data,"Pause" if data["playing"] else "Play")
         now=time.monotonic()
+        if panel and panel.live and now<next_check:
+            panel.pump(now)
+            continue
         if now<next_frame:
             continue
         next_frame=now+(interval if data and data["playing"] and w>540 else .2)
@@ -633,12 +646,26 @@ def native(statefile,tv):
             if stamp!=last_stamp:
                 data=json.loads(statefile.read_text())
                 last_stamp=stamp
+            if panel:
+                was_live=panel.live
+                panel.sync(data)
+                if was_live and not panel.live:
+                    # Restore the entire previous artwork, even when the title
+                    # and the currently cached Cairo image are unchanged.
+                    previous=last_paint=None
+            if panel and panel.pump(now):
+                scene=None
+                for worker in (loader.proc,status.worker):
+                    if worker:
+                        worker.poll()
+                next_frame=next_check
+                continue
             data["cover"]=loader.poll(data,now) if data.get("scene")!="nature" else None
             if tv:
                 status.update(data,now)
             quiet=lite or flag.exists()
         key=state_key(data)
-        if data.get("movie")=="Клип":
+        if data.get("movie")=="Клип" and (not panel or not panel.path):
             next_frame=now+.25
             continue
         if not scene or key!=previous:
@@ -671,6 +698,16 @@ def native(statefile,tv):
         layer.flush()
         regions=[v for area in scene.dirty for v in area]
         lib.zm_present(index,(ct.c_int*len(regions))(*regions),0 if full else len(scene.dirty))
+        if not any(versions) and hasattr(lib,"zm_geometry"):
+            lib.zm_geometry.restype=None
+            lib.zm_geometry(dims)
+            try:
+                marker=statefile.parent/"display-ready"
+                tmp=marker.with_suffix(".tmp")
+                tmp.write_text(f"{os.getpid()} {dims[0]}x{dims[1]}")
+                tmp.replace(marker)
+            except OSError:
+                pass
         versions[index]=generation
         last_paint=signature
 

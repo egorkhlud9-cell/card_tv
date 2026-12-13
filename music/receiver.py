@@ -183,6 +183,7 @@ class VideoGuard:
 
     def reset(self):
         self.key=self.since=self.empty=None
+        self.missing=None
         self.blocked=False
         self.recovered=False
         self.delay=2
@@ -190,6 +191,7 @@ class VideoGuard:
     def fallback(self,now,audio=False):
         self.key=cinema.track(now)
         self.since=self.empty=None
+        self.missing=None
         if audio and not self.recovered:
             self.recovered=True
             self.delay=7
@@ -204,9 +206,10 @@ class VideoGuard:
         if self.blocked:
             return "hold"
         if not now["playing"]:
-            self.empty=self.since=None
+            self.missing=self.empty=self.since=None
             return "play" if running else "wait"
         if stats is not None:
+            self.missing=None
             if self.empty is not None and stats["empty"]!=self.empty:
                 self.since=None
                 if running:
@@ -217,7 +220,12 @@ class VideoGuard:
                 return "stop" if running else "wait"
         elif now.get("buffered") or bridge.ENABLED.exists():
             self.since=None
-            return "stop" if running else "wait"
+            if self.missing is None:
+                self.missing=clock
+            if not running:
+                return "wait"
+            # A single missing sample is not an actual PCM underrun.
+            return "stop" if clock-self.missing>=.65 else "play"
         if running:
             return "play"
         if self.since is None:
@@ -365,8 +373,59 @@ def serve():
         STATE.unlink(missing_ok=True)
 
 
+def status():
+    """Short read-only report. Never unmute, re-route or play a test tone."""
+    try:
+        now=json.loads(read(STATE,"{}"))
+    except ValueError:
+        now={}
+    mode=selected_scene()
+    scene=now.get("scene",mode)
+    if not now:
+        detail="жду телефон"
+    elif not now.get("playing"):
+        detail="пауза"
+    elif not now.get("tv"):
+        detail="встроенный экран"
+    elif scene=="cover" and mode=="video":
+        detail="обложка до следующей песни"
+    elif scene=="video":
+        detail=now.get("movie") or "подготовка"
+    else:
+        detail=scene
+    print("Режим",mode,"·",detail)
+    ready=read(BASE/"display-ready").split()
+    if now and len(ready)==2 and ready[0].isdigit() and Path("/proc",ready[0]).exists():
+        line="Экран "+ready[1]
+        fps=BASE/"display-fps"
+        try:
+            if now.get("playing") and scene=="video" and time.time()-fps.stat().st_mtime<5:
+                line+=f" · Wayland {float(read(fps)):.1f} кадр/с"
+        except (OSError,ValueError):
+            pass
+        print(line)
+    meter=bridge.meter()
+    if meter:
+        print("PCM",meter["queue"],"мс · опустошений",meter["empty"])
+    try:
+        default=run("pactl","get-default-sink")
+        sinks=listing("sinks")
+        inputs=listing("sink-inputs")
+        stream=next((i for i in inputs if
+            (i.get("properties") or {}).get("application.name")=="ZERO Music"),None)
+        sink=next((s for s in sinks if (str(s["index"])==str(stream["sink"])
+                   if stream else s.get("name")==default)),None)
+        if sink:
+            muted=sink.get("mute") or (stream and stream.get("mute"))
+            print("Звук",sink["name"],sink.get("state",""),"· выключен" if muted else "")
+    except ERRORS as exc:
+        print("PipeWire",exc)
+
+
 def doctor():
-    print("Режим",selected_scene(),read(BASE/"video-stats"))
+    status()
+    if read(BASE/"video-stats"):
+        print(read(BASE/"video-stats"))
     print("TV focus", "on" if focus.FLAG.exists() else "off",read(focus.STATE))
     print("Маршрут", read(MODE, "auto"), "· HDMI", "подключён" if hdmi_connected() else "отключён")
     for args in (("systemctl", "--user", "is-active", "zero-music.service"),
@@ -421,11 +480,16 @@ def main():
     parser.add_argument("action", nargs="?", default="doctor", choices=[
         "video","cover","nature","gestures-on","gestures-off","focus-on","focus-off","serve", "pair", "doctor", "auto", "local", "hdmi", "show", "hide", "audio-only", "lite", "full",
         "play", "pause", "previous", "next", "check-sink", "covers-on", "covers-off",
-        "smooth", "standard", "buffered", "pipewire", "restore", "quiet", "visual"])
+        "smooth", "standard", "buffered", "pipewire", "restore", "quiet", "visual",
+        "status","rollback"])
     action = parser.parse_args().action
     BASE.mkdir(mode=0o700, exist_ok=True)
     if action == "serve":
         serve()
+    elif action == "status":
+        status()
+    elif action == "rollback":
+        return subprocess.call([sys.executable,"-B",str(HERE/"upgrade.py"),"--rollback"])
     elif action in cinema.MODES:
         select_scene(action)
         print("TV",action)

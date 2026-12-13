@@ -74,3 +74,34 @@ class Filter(unittest.TestCase):
             self.assertIsNone(cinema.preferred(dict(d,title="Other song")))
             (Path(tmp)/"51AF8S3lVis").touch()
             self.assertIsNone(cinema.preferred(d))
+
+class Artwork(unittest.TestCase):
+    def test_topic_art_after_a_lookup_miss(self):
+        import covers
+        with tempfile.TemporaryDirectory() as tmp,patch.object(covers,"CACHE",Path(tmp)), \
+                patch.object(covers,"ONLINE",Path(tmp)/"online"),patch("signal.alarm"),patch("os.nice"):
+            track=dict(D,album="Record")
+            item=dict(B,title=D["title"],channel="Singer - Topic")
+            covers.ONLINE.touch()
+            state=Path(tmp)/"now.json"
+            state.write_text(json.dumps(track))
+            _,path=covers.source(track)
+            hint=path.with_suffix(".topic")
+            covers.topic_hint([dict(item,channel="Other - Topic"),dict(item,duration=700),
+                               dict(item,id="bad/../../x"),dict(item,title="Cover")],track)
+            self.assertFalse(hint.exists())
+            covers.topic_hint([item],track)
+            self.assertEqual(hint.read_text(),B["id"])
+            path.with_suffix(".miss").touch()
+            data=BytesIO()
+            src=Image.new("RGB",(480,360),"black")
+            src.paste("red",(105,45,375,315))
+            src.save(data,"PNG")
+            with patch.object(covers,"download",return_value=data.getvalue()) as request:
+                covers.build(state)
+                self.assertEqual(request.call_args[0][-1],B["id"])
+            with Image.open(path) as out:
+                self.assertEqual(out.size,(400,400))
+                self.assertEqual(out.getpixel((1,1)),(255,0,0))
+            self.assertFalse(hint.exists())
+            self.assertFalse(path.with_suffix(".miss").exists())

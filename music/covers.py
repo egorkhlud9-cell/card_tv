@@ -44,7 +44,40 @@ def normalized(value):
     return " ".join(re.findall(r"\w+",value))
 
 
-def download(artist,album,title=""):
+def topic_hint(entries,track):
+    """Use only matching music releases already returned by video search."""
+    if not ONLINE.is_file():
+        return
+    try:
+        src,path=source(track)
+        if not isinstance(src,tuple) or path.exists():
+            return
+        artists={normalized(name) for name in re.split(
+            r"[,;&/]|\s+(?:feat\.?|ft\.?|и|x)\s+",src[0],flags=re.I)}
+        title=normalized(track.get("title",""))
+        for item in entries:
+            if not isinstance(item,dict):
+                continue
+            channel=item.get("channel") or item.get("uploader") or ""
+            vid=item.get("id") or ""
+            if not (re.fullmatch("[a-zA-Z0-9_-]{11}",vid) and title
+                    and re.search(r"[-–—]\s*Topic$",channel,re.I)
+                    and normalized(channel) in artists
+                    and normalized(item.get("title") or "")==title):
+                continue
+            if item.get("duration") and track.get("duration"):
+                if abs(item["duration"]-track["duration"]/1000)>5:
+                    continue
+            CACHE.mkdir(parents=True,exist_ok=True)
+            path.with_suffix(".topic").write_text(vid)
+            for old in sorted(CACHE.glob("*.topic"),key=lambda p:p.stat().st_mtime,reverse=True)[64:]:
+                old.unlink(missing_ok=True)
+            return
+    except (OSError,ValueError,TypeError):
+        return
+
+
+def download(artist,album,title="",topic=None):
     from urllib.request import build_opener, HTTPRedirectHandler, Request
     from urllib.parse import urlencode, urlsplit
     class Redirect(HTTPRedirectHandler):
@@ -62,6 +95,8 @@ def download(artist,album,title=""):
         if len(body)>limit:
             raise ValueError("Image too large")
         return body
+    if topic and re.fullmatch("[a-zA-Z0-9_-]{11}",topic):
+        return fetch(f"https://i.ytimg.com/vi/{topic}/hqdefault.jpg",350000)
     def quote(s):
         return s.replace("\\","\\\\").replace('"','\\"')
     def archive():
@@ -140,6 +175,8 @@ def build(state):
         return
     CACHE.mkdir(parents=True,exist_ok=True)
     miss=path.with_suffix(".miss")
+    hint=path.with_suffix(".topic")
+    topic=None
     try:
         if isinstance(src,tuple):
             with (CACHE/"lookup.lock").open("a+") as lock:
@@ -153,7 +190,10 @@ def build(state):
                 lock.truncate()
                 lock.write("1")
                 lock.flush()
-                data=download(*src,track.get("title",""))
+                if hint.is_file() and miss.is_file():
+                    topic=hint.read_text().strip()
+                    hint.unlink(missing_ok=True)
+                data=download(*src,track.get("title",""),topic)
         else:
             with src.open("rb") as f:
                 data=f.read(8_000_001)
@@ -163,12 +203,17 @@ def build(state):
         with Image.open(BytesIO(data),formats=("JPEG","PNG")) as im:
             if im.width*im.height>16_777_216:
                 raise ValueError("Oversized cover")
+            if topic and im.width==480 and im.height==360:
+                # hqdefault adds horizontal bars around the 16:9 art track.
+                im=im.crop((105,45,375,315))
             im.draft("RGB",(400,400))
             im.thumbnail((800,800),Image.Resampling.BILINEAR,reducing_gap=1.5)
             art=ImageOps.fit(im.convert("RGB"),(400,400),method=Image.Resampling.BILINEAR)
             tmp=path.with_suffix(f".{os.getpid()}.part")
             art.save(tmp,format="PNG",compress_level=2)
             tmp.replace(path)
+            hint.unlink(missing_ok=True)
+            miss.unlink(missing_ok=True)
         for old in sorted(CACHE.glob("*.png"),key=lambda p:p.stat().st_mtime,reverse=True)[64:]:
             old.unlink(missing_ok=True)
     except Exception as exc:
@@ -206,9 +251,10 @@ class Loader:
                     self.proc.terminate()
             if path and path.is_file():
                 self.picture=str(path)
-            elif path and not self.proc and now>=self.start:
+            elif path and not self.proc:
                 miss=path.with_suffix(".miss")
-                if not miss.exists() or time.time()-miss.stat().st_mtime>1200:
+                retry=miss.exists() and path.with_suffix(".topic").is_file()
+                if retry or (now>=self.start and (not miss.exists() or time.time()-miss.stat().st_mtime>1200)):
                     self.proc=subprocess.Popen([sys.executable,"-B",__file__,str(self.state)])
                     self.start=now+120
                     self.next=now+.15

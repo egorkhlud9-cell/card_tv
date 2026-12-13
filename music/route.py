@@ -74,7 +74,7 @@ def choose_sink(sinks, television):
 
 
 def hdmi_profile(card):
-    if not hdmi(card) or card.get("active_profile") not in ("off", "", None):
+    if not hdmi(card) or card.get("active_profile") not in ("off", "", None, "pro-audio"):
         return None
     profiles = card.get("profiles") or {}
     if isinstance(profiles, list):
@@ -83,6 +83,8 @@ def hdmi_profile(card):
              if name != "off" and info.get("available") not in (False, "no", "not available")
              and ("hdmi" in name.lower() or name.lower() in ("hifi", "output:stereo-fallback")
                   or (name.startswith("output:") and "stereo" in name.lower()))]
+    if card.get("active_profile")=="pro-audio":
+        return "output:hdmi-stereo" if "output:hdmi-stereo" in valid else None
     if not valid and "pro-audio" in profiles and profiles["pro-audio"].get("available") not in (
             False, "no", "not available"):
         return "pro-audio"
@@ -156,19 +158,23 @@ class Audio:
         sinks = listing("sinks")
         speaker = choose_sink(sinks, False)
         target = choose_sink(sinks, True) if want_tv else speaker
-        if want_tv and not target and time.monotonic() >= self.next_profile:
+        idle_fallback=(target and target.get("name")==VC4_NAME
+                       and target.get("state") in ("IDLE","SUSPENDED"))
+        if want_tv and (not target or idle_fallback) and time.monotonic() >= self.next_profile:
             self.next_profile = time.monotonic() + 10
             cards = listing("cards")
             for card in cards:
                 profile = hdmi_profile(card)
+                if idle_fallback and profile!="output:hdmi-stereo":
+                    continue
                 if profile:
                     pulse("set-card-profile", card["name"], profile)
-                    self.activated = card["name"], profile
+                    self.activated = card["name"], profile, card.get("active_profile") or "off"
                     print("HDMI profile →", card["name"], profile, flush=True)
                     for _ in range(5):
                         time.sleep(.15)
                         target = choose_sink(listing("sinks"), True)
-                        if target:
+                        if target and target.get("name")!=VC4_NAME:
                             break
                     break
             if not target and any("3f902000.hdmi" in c.get("name", "") for c in cards):
@@ -204,11 +210,11 @@ class Audio:
                 if any(s["name"] == self.previous and available(s) for s in listing("sinks")):
                     pulse("set-default-sink", self.previous)
             if self.activated:
-                name, profile = self.activated
+                name, profile, previous = self.activated
                 unused = all(s.get("state") != "RUNNING" for s in listing("sinks") if hdmi(s))
                 if unused and any(c["name"] == name and c.get("active_profile") == profile
                                   for c in listing("cards")):
-                    pulse("set-card-profile", name, "off")
+                    pulse("set-card-profile", name, previous)
         except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
             print("Audio restore:", exc, flush=True)
         finally:

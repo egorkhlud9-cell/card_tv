@@ -216,8 +216,9 @@ int zm_start(int television,int *dims) {
     sh=height?height:monitor?monitor->h/monitor->scale:0;
     if (zm_size(sw,sh,porter!=NULL,dims)<0) return -1;
     fw=dims[0]; fh=dims[1];
-    if (fw!=sw || fh!=sh) {
+    if (porter) {
         struct wp_viewport *viewport=wp_viewporter_get_viewport(porter,surface);
+        if (!viewport) return -1;
         wp_viewport_set_destination(viewport,sw,sh);
     }
     struct wl_region *opaque=wl_compositor_create_region(compositor);
@@ -228,6 +229,7 @@ int zm_start(int television,int *dims) {
     return 0;
 }
 int zm_free(void) { return !slots[0].busy?0:!slots[1].busy?1:-1; }
+void zm_geometry(int *dims) { dims[0]=sw; dims[1]=sh; }
 void *zm_pixels(int index) { return index==0||index==1?slots[index].pixels:NULL; }
 int zm_x(void) { return (int)(px*fw/sw); }
 int zm_y(void) { return (int)(py*fh/sh); }
@@ -241,4 +243,106 @@ void zm_present(int index,const int *areas,int n) {
         wl_surface_damage_buffer(surface,areas[0],areas[1],areas[2],areas[3]);
     wl_surface_commit(surface);
     wl_display_flush(display);
+}
+
+#include "frames.h"
+
+/* Producer API. Loading this library in the decoder does not connect to
+ * Wayland. The file descriptor is locked by the decoder for its lifetime. */
+static struct frames *writer;
+int zm_feed_open(int fd,int *dims) {
+    if (writer || !(writer=frames_open(fd))) return -1;
+    dims[0]=writer->width;
+    dims[1]=writer->height;
+    return 0;
+}
+void *zm_feed_pixels(int i) {
+    if (!writer || i<0 || i>=FRAME_COUNT) return NULL;
+    return (char *)writer+FRAME_START+i*frame_bytes(writer->width,writer->height);
+}
+int zm_feed_free(void) { return frames_claim(writer); }
+void zm_feed_publish(int i) { frames_publish(writer,i); }
+unsigned zm_feed_count(void) { return atomic_load(&writer->presented); }
+int zm_feed_online(void) { return atomic_load(&writer->online); }
+
+/* Consumer API. These buffers and the Cairo UI use the same wl_surface.
+ * Resize through wp_viewporter, keeping video conversion at <= 640x360. */
+static struct frames *reader;
+static struct wl_buffer *video_buffers[FRAME_COUNT];
+static int video_indexes[FRAME_COUNT];
+static void video_free(void *data,struct wl_buffer *b) {
+    int i=*(int *)data;
+    if (reader && video_buffers[i]==b) frames_release(reader,i);
+}
+static const struct wl_buffer_listener video_listener={.release=video_free};
+
+void zm_video_close(void) {
+    if (!reader) return;
+    atomic_store(&reader->online,0);
+    for (int i=0;i<FRAME_COUNT;i++) {
+        if (video_buffers[i]) wl_buffer_destroy(video_buffers[i]);
+        video_buffers[i]=NULL;
+    }
+    munmap(reader,frames_length(reader->width,reader->height));
+    reader=NULL;
+}
+
+int zm_video_open(int fd) {
+    if (!surface || reader) return -1;
+    double k=porter ? fmin(1.0,fmin(640.0/sw,360.0/sh)) : 1;
+    int w=(int)lround(sw*k), h=(int)lround(sh*k);
+    /* Without viewporter the compositor needs a real full-size buffer. */
+    if (!(reader=frames_create(fd,w,h))) return -1;
+    struct wl_shm_pool *pool=wl_shm_create_pool(shm,fd,frames_length(w,h));
+    if (!pool) { zm_video_close(); return -1; }
+    for (int i=0;i<FRAME_COUNT;i++) {
+        int offset=FRAME_START+i*frame_bytes(w,h);
+        video_buffers[i]=wl_shm_pool_create_buffer(pool,offset,w,h,w*4,WL_SHM_FORMAT_XRGB8888);
+        video_indexes[i]=i;
+        if (!video_buffers[i] ||
+            wl_buffer_add_listener(video_buffers[i],&video_listener,&video_indexes[i])) {
+            wl_shm_pool_destroy(pool);
+            zm_video_close();
+            return -1;
+        }
+    }
+    wl_shm_pool_destroy(pool);
+    return 0;
+}
+
+int zm_video_show(void) {
+    if (!reader || closed) return 0;
+    int i=frames_take(reader);
+    if (i<0) return 0;
+    wl_surface_attach(surface,video_buffers[i],0,0);
+    wl_surface_damage(surface,0,0,INT_MAX,INT_MAX);
+    wl_surface_commit(surface);
+    if (wl_display_flush(display)<0 && errno!=EAGAIN) {
+        closed=-2;
+        return 0;
+    }
+    atomic_fetch_add(&reader->presented,1);
+    return 1;
+}
+
+/* libmpv calls this from a decoder thread. Do not enter Python or libmpv
+ * from that thread. Coalesce redraw notices while the producer is busy. */
+#include <sys/eventfd.h>
+static int wake_fd=-1;
+int zm_feed_events(void) {
+    wake_fd=eventfd(0,EFD_NONBLOCK|EFD_CLOEXEC);
+    return wake_fd<0 ? -1 : 0;
+}
+void zm_feed_wake(void *unused) {
+    uint64_t one=1;
+    ssize_t result=write(wake_fd,&one,sizeof(one));
+    (void)result;
+}
+void zm_feed_wait(int ms) {
+    struct pollfd fd={.fd=wake_fd,.events=POLLIN};
+    uint64_t count;
+    if (poll(&fd,1,ms)>0) {
+        ssize_t result=read(wake_fd,&count,sizeof(count));
+        (void)result;
+    }
 }

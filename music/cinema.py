@@ -226,6 +226,9 @@ def candidates(ydl,d,cache):
         before=len(seen)
         hits=ydl.extract_info("ytsearch12:"+query,download=False)
         entries=list(hits.get("entries") or [])
+        if cache.name=="ranked-ids" and os.getenv("ZERO_MUSIC_DESKTOP")!="1":
+            from covers import topic_hint
+            topic_hint(entries,d)
         labels={h.get("id"):clip_label(h.get("title") or "") for h in entries if h}
         good=[]
         ordered=ranked(entries,d)
@@ -264,8 +267,14 @@ def lookup(ydl,d,cache):
 
 
 def valid(url):
-    u=urlsplit(url)
-    return u.scheme=="https" and (u.hostname or "").endswith(".googlevideo.com") and url.isprintable()
+    if not isinstance(url,str) or not url.isascii() or not url.isprintable() or len(url)>32768:
+        return False
+    try:
+        u=urlsplit(url)
+        return (u.scheme=="https" and u.username is None and u.port in (None,443)
+                and re.fullmatch(r"[a-z0-9.-]+\.googlevideo\.com",u.hostname or "") is not None)
+    except ValueError:
+        return False
 
 
 def stream_file(state,d):
@@ -513,7 +522,7 @@ def resolve(state,refresh=None):
         url,agent=local,""
     else:
         url,agent=fetch(state,d,mark)
-    mark("mpv")
+    mark("native" if native_film() and os.getenv("ZERO_PANEL") else "mpv")
     if local:
         args=player_args(state,d,url,agent)
         return os.execvp(args[0],args)
@@ -558,7 +567,9 @@ def player_args(state,d,url,agent):
     if not d["playing"]:
         args.append("--pause")
     if native_film():
+        from film import pool_path
         args[:1]=[sys.executable,"-BS",str(Path(__file__).with_name("film.py"))]
+        args.append("--zm-frames="+str(pool_path(state,d)))
     return args+["--",url]
 
 
@@ -569,6 +580,8 @@ def failure_reason(output):
         return "HTTP "+match[1]
     for pattern,label in [
         ("first frame timeout","first frame timeout"),
+        ("fullscreen surface|invalid frame pool","no display buffers"),
+        ("Video renderer","renderer initialization"),
         ("connection reset","connection reset"),
         ("connection refused","connection refused"),
         ("network is unreachable|no route to host","network unreachable"),
@@ -587,17 +600,28 @@ def failure_reason(output):
 
 
 def run_mpv(args,state):
-    # Return control before the receiver's 10 s startup watchdog kills the
-    # whole group. Only the first frame has a deadline, never the song.
+    """Bound startup, not song length. Only UI acknowledgement counts for native playback."""
     import selectors
-    with subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc, selectors.DefaultSelector() as selector:
+    from contextlib import ExitStack
+    native=len(args)>2 and args[2].endswith("/film.py")
+    modern=native and bool(os.environ.get("ZERO_PANEL"))
+    with ExitStack() as stack:
+        stdin=subprocess.DEVNULL
+        if native:
+            # Keep signed URLs out of the process list.
+            stdin=stack.enter_context(os.fdopen(os.memfd_create("clip-url"),"w+b"))
+            stdin.write(args[-1].encode())
+            stdin.seek(0)
+            args=[*args[:-1],"-"]
+        proc=stack.enter_context(subprocess.Popen(args,stdin=stdin,stdout=subprocess.PIPE,stderr=subprocess.STDOUT))
+        selector=stack.enter_context(selectors.DefaultSelector())
         selector.register(proc.stdout,selectors.EVENT_READ)
         log=bytearray()
-        native=len(args)>2 and args[2].endswith("/film.py")
         deadline=time.monotonic()+(13 if native else 7)
         extended=False
         while proc.poll() is None:
-            if native and deadline and not extended and time.monotonic()>deadline-7:
+            if native and not modern and deadline and not extended and time.monotonic()>deadline-7:
+                # A running v2 supervisor only understands the older stages.
                 (state.parent/"video-stage").write_text("stream")
                 extended=True
             if deadline and time.monotonic()>=deadline:
@@ -610,14 +634,13 @@ def run_mpv(args,state):
                     proc.wait()
                     return subprocess.CompletedProcess(args,124,b"first frame timeout")
                 deadline=None
-            if selector.select(.25 if deadline else 1):
+            if selector.select(.2 if deadline else .5):
                 chunk=os.read(proc.stdout.fileno(),4096)
                 if not chunk:
                     selector.unregister(proc.stdout)
                 log.extend(chunk[:16384-len(log)])
                 if native and deadline and b"ZERO_FRAME " in log:
                     deadline=None
-                    print("Video fullscreen first frame",flush=True)
         log.extend(proc.stdout.read(16384-len(log)))
         return subprocess.CompletedProcess(args,proc.returncode,bytes(log))
 
@@ -637,6 +660,8 @@ def play(state,plan):
         sock.unlink(missing_ok=True)
         args=player_args(state,d,url,agent)
         print("Video mpv attempt",attempt+1,"at",round(position(d),1),"s",flush=True)
+        if native_film() and os.environ.get("ZERO_PANEL"):
+            (state.parent/"video-stage").write_text("native" if not attempt else "alternate")
         start=time.monotonic()
         result=run_mpv(args,state=state)
         elapsed=time.monotonic()-start
@@ -644,10 +669,11 @@ def play(state,plan):
             return 0
         reason=failure_reason(result.stdout.decode(errors="replace"))
         print("Video mpv exit",result.returncode,reason,round(elapsed,2),"s",flush=True)
-        if attempt or elapsed>15 or result.returncode<0 or reason in ("display","mpv option"):
+        if attempt or elapsed>15 or result.returncode<0 or reason in (
+                "display","mpv option","no display buffers","renderer initialization"):
             stream_file(state,d).unlink(missing_ok=True)
             return result.returncode
-        if result.returncode==124:
+        if result.returncode==124 and not os.getenv("ZERO_PANEL"):
             (state.parent/"video-stage").write_text("mpv" if native_film() else "stream")
             if native_film():
                 time.sleep(.65)
@@ -747,6 +773,7 @@ class Movie:
         self.stage=state.parent/"video-stage"
         self.sock=state.parent/"movie.sock"
         self.stats=PlaybackStats(state)
+        self.shared=False
         self.key=self.proc=None
         self.status=""
 
@@ -780,8 +807,10 @@ class Movie:
             if not (BIN/"python").is_file():
                 self.status="Установи видеомодуль"
                 return
+            self.shared=bool(env.get("WAYLAND_DISPLAY") and (Path.home()/".config/zero-music/native-film").exists()
+                             and Path(__file__).with_name("film.py").exists())
             self.proc=subprocess.Popen([str(BIN/"python"),"-B",__file__,str(self.state)],
-                start_new_session=True,env=dict(env,PATH=str(BIN)+":"+os.environ["PATH"]))
+                start_new_session=True,env=dict(env,ZERO_PANEL="1",PATH=str(BIN)+":"+os.environ["PATH"]))
         if not self.proc:
             return
         if self.proc.poll() is not None:
@@ -789,27 +818,37 @@ class Movie:
             self.status={0:"Клип завершён",10:"Нет совпадения",11:"Нет видеопотока",12:"Ошибка поиска",13:"Нет yt-dlp"}.get(code,"Ошибка плеера")
             if code:
                 remember_match(self.state,d,False)
-            if code and self.phase=="mpv":
+            if code and self.phase in ("mpv","native","alternate"):
                 stream_file(self.state,d).unlink(missing_ok=True)
             print("Video exit",code,self.status,flush=True)
             self.proc=None
             return
         if self.status!="Клип":
-            phases={"search":("Поиск клипа",15),"stream":("Загрузка видео",17),
+            phases={"native":("Запуск видео",16),"alternate":("Запасной поток",16),
+                    "search":("Поиск клипа",15),"stream":("Загрузка видео",17),
                     "standard":("Обычный режим",36),"fallback":("Другой клип",14),"mpv":("Запуск видео",10)}
-            phase=self.stage.read_text().strip() if self.stage.exists() else ""
+            try:
+                phase=self.stage.read_text().strip()
+            except FileNotFoundError:
+                phase=""
             clock=time.monotonic()
+            if self.shared and phase=="presented":
+                self.status="Клип"
+                remember_match(self.state,d,True)
+                print("Video ready",round(clock-self.start,2),"s",flush=True)
             if phase in phases and phase!=self.phase:
                 self.phase,self.phase_at=phase,clock
                 self.status=phases[phase][0]
-            if clock-self.phase_at>phases[self.phase][1] or clock-self.start>60:
+            if self.status!="Клип" and (clock-self.phase_at>phases[self.phase][1] or clock-self.start>60):
                 print("Video timeout",self.phase,round(clock-self.start,1),"s",flush=True)
                 self.stop()
-                if self.phase=="mpv":
+                if self.phase in ("mpv","native","alternate"):
                     stream_file(self.state,d).unlink(missing_ok=True)
                 self.key=track(d)
                 self.status=phases[self.phase][0]+" · таймаут"
                 return
+        if self.shared and self.status!="Клип":
+            return
         if not self.sock.exists():
             return
         pos=position(d)

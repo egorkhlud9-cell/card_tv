@@ -81,10 +81,22 @@ static void *read_pcm(void *arg) {
 
 static pa_simple *stream;
 static const char *device;
+static struct timespec probe_deadline;
 static int sound(const Frame *frames, size_t count) {
     if (probe) {
         if (fwrite(frames,sizeof(Frame),count,stdout) != count) return -1;
-        nap((unsigned)(count*1000/rate));
+        /* Model a fixed-rate sink. Relative sleeps accumulate scheduler
+         * latency and can hide a real underrun in the recovery test. */
+        probe_deadline.tv_nsec+=(long)(count*1000000000ULL/rate);
+        if (probe_deadline.tv_nsec>=1000000000L) {
+            probe_deadline.tv_nsec-=1000000000L;
+            probe_deadline.tv_sec++;
+        }
+        int rc;
+        do {
+            rc=clock_nanosleep(CLOCK_MONOTONIC,TIMER_ABSTIME,&probe_deadline,NULL);
+        } while (rc==EINTR);
+        if (rc) return -1;
         return 0;
     }
     int err;
@@ -140,15 +152,28 @@ static void report(unsigned depth) {
  * Normally the samples are copied unchanged. Correct persistent drift only
  * outside a dead band and interpolate with a continuous fractional position. */
 static double phase, speed=1.0, average;
+static unsigned settling;
 static inline int16_t mix16(int16_t a, int16_t b, double x) {
     return (int16_t)(a+(b-a)*x);
 }
 static unsigned render(Frame *out, unsigned frames, unsigned depth, bool start) {
     uint64_t r=consumed;
     double target=(double)prefill-rate*(probe ? 0.0 : .095);
-    average = start ? target : average + .008*(depth-average);
+    /* A slow first write or a draining tail is not evidence of clock drift.
+     * Let the two clocks run for two seconds after each prefill. Keep
+     * tracking depth during this time, but do not resample the attack. */
+    if (start) {
+        average=target;
+        settling=rate*2;
+    } else if (!finished) {
+        average+=.008*(depth-average);
+    }
     double error=(average-target)/rate;
     double adjust=error > .030 ? error-.030 : error < -.030 ? error+.030 : 0;
+    if (settling) {
+        settling=frames>=settling ? 0 : settling-frames;
+        adjust=0;
+    }
     double desired=1.0+fmax(-.003, fmin(.003,adjust*.04));
     speed += .03*(desired-speed);
     if (depth < frames+4) { speed=1.0; phase=0; }
@@ -227,7 +252,11 @@ static int play(void) {
             depth=keep;
             start=true;
         }
-        if (start) { speed=1; phase=0; }
+        if (start) {
+            speed=1;
+            phase=0;
+            if (probe) clock_gettime(CLOCK_MONOTONIC,&probe_deadline);
+        }
         primed=true;
         unsigned n=render(out, depth<block ? depth : block,depth,start);
         if (start) fade(out,n,true);

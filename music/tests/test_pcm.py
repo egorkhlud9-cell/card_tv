@@ -1,5 +1,6 @@
 """Clocked smoke tests for the actual native reader and playout loop, no radio needed."""
 import array
+import fcntl
 import math
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ import unittest
 EXE = Path(os.environ.get("ZERO_PCM", Path(__file__).resolve().parents[1] / "zero-pcm")).resolve()
 
 
-def simulate(rate, gap, ms=240):
+def simulate(rate, gap, ms=240, late_output=False):
     # Hold a run of 10 ms packets, then deliver that run together in order.
     size = rate // 100
     packets = 185
@@ -23,7 +24,13 @@ def simulate(rate, gap, ms=240):
         with subprocess.Popen([str(EXE), str(rate), "2", "0x8210", str(ms), "--probe", str(meter)],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
             capture = bytearray()
+            if late_output:
+                fcntl.fcntl(p.stdout,fcntl.F_SETPIPE_SZ,4096)
             def reader():
+                if late_output:
+                    import select
+                    select.select([p.stdout],[],[],2)
+                    time.sleep(.075)
                 capture.extend(p.stdout.read())
             t = threading.Thread(target=reader)
             t.start()
@@ -57,6 +64,13 @@ class PCMTests(unittest.TestCase):
         self.assertIn("refills=1 overflow=0 trimmed=0", stats)
         self.assertAlmostEqual(len(got)/len(sent),1,delta=.01)
         self.assertTrue(any(got[-16000:]))
+
+    def test_slow_first_output_is_not_drift(self):
+        stats,got,sent=simulate(44100,140,late_output=True)
+        self.assertIn("refills=0 overflow=0 trimmed=0",stats)
+        margin=441*4
+        self.assertEqual(len(got),len(sent))
+        self.assertEqual(got[margin:-margin],sent[margin:-margin])
 
     def test_invalid_rate(self):
         p = subprocess.run([str(EXE),"0","2","0x8210","240","--probe","/dev/null"], capture_output=True)
