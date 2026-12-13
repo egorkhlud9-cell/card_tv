@@ -17,10 +17,10 @@ CFG = HOME/".config/zero-music"
 BIN = HOME/".local/bin"
 RUN = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))/"zero-music"
 VIDEO = APP.parent/"zero-music-video/bin/python"
-MODULES = "blue bridge cinema covers film focus receiver route video-link view weather".split()
+MODULES = "blue bridge cinema covers film focus playcheck receiver route video-link view weather".split()
 FLAGS = "lite native-film online-covers gestures weather".split()
 FILES = {
-    "app": (APP, [name+".py" for name in MODULES]+["screen.so","zero-pcm","upgrade.py"]),
+    "app": (APP, [name+".py" for name in MODULES]+["screen.so","zero-pcm","zero-film","upgrade.py","coast.png","dusk.png"]),
     "bin": (BIN, ["zero-next-clip"]),
     "config": (CFG, FLAGS+["audio-only","scene"]),
     "runtime": (RUN, ["scene","hidden","show"])
@@ -50,6 +50,9 @@ def dependencies():
             stderr=subprocess.DEVNULL,timeout=20).returncode:
         subprocess.run(["sudo","apt-get","install","-y","--no-install-recommends",
                         "--no-upgrade","--no-remove","libmpv2"],check=True)
+    if not shutil.which("mpv"):
+        subprocess.run(["sudo","apt-get","install","-y","--no-install-recommends",
+                        "--no-upgrade","--no-remove","mpv"],check=True)
     if not VIDEO.is_file() or subprocess.run([VIDEO,"-B","-c","import yt_dlp"],
             stderr=subprocess.DEVNULL,timeout=30).returncode:
         subprocess.run(["bash",SRC/"video-install.sh"],check=True)
@@ -63,20 +66,22 @@ def prepare(stage):
     folder=stage/"app"
     subprocess.run(["bash",SRC/"build.sh",folder],check=True)
     for name in FILES["app"][1]:
-        if name.endswith(".py"):
+        if name.endswith((".py",".png")):
             shutil.copyfile(SRC/name,folder/name)
             (folder/name).chmod(0o755 if name=="receiver.py" else 0o644)
     shutil.copyfile(SRC/"next-clip.sh",stage/"bin/zero-next-clip")
     (stage/"bin/zero-next-clip").chmod(0o755)
+    subprocess.run([folder/"zero-film","--check"],timeout=10,check=True)
     for flag in FLAGS:
         (stage/"config"/flag).touch()
     for key in ("config","runtime"):
         (stage/key/"scene").write_text("video")
     (stage/"runtime/show").touch()
     subprocess.run([sys.executable,"-B","-c",
-        "import ctypes,receiver,view,film,weather,covers,cinema;"
-        "s=ctypes.CDLL('./screen.so'); s.zm_feed_events; s.zm_video_show; s.zm_video_open;"
-        "ctypes.CDLL('libmpv.so.2').mpv_render_context_render"],cwd=folder,check=True,timeout=25)
+        "import ctypes,receiver,view,film,weather,covers,cinema,playcheck;"
+        "s=ctypes.CDLL('./screen.so'); s.zm_decode; s.zm_feed_events; s.zm_video_show; s.zm_video_open;"
+        "ctypes.CDLL('libmpv.so.2').mpv_render_context_render;"
+        "assert view.picture('coast.png') and view.picture('dusk.png')"],cwd=folder,check=True,timeout=25)
     subprocess.run([VIDEO,"-B","-c","import cinema,film"],cwd=folder,check=True,timeout=20)
 
 

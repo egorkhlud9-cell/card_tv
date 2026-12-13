@@ -14,10 +14,36 @@ from covers import normalized
 
 BIN=Path.home()/".local/share/zero-music-video/bin"
 MODES=("cover","video","nature")
+PARK_AFTER_START=False
 
 
 def track(d):
     return tuple(d.get(k) for k in ("device","artist","title","duration"))
+
+
+def track_token(d):
+    return hashlib.sha256(json.dumps(track(d)).encode()).hexdigest()[:24]
+
+
+def note(state,detail):
+    """Only store a per-track fingerprint and a short, internal reason."""
+    try:
+        d=json.loads(state.read_text())
+        tmp=state.parent/"clip-result.tmp"
+        tmp.write_text(json.dumps([track_token(d),detail],ensure_ascii=False))
+        tmp.replace(state.parent/"clip-result")
+    except (OSError,ValueError):
+        pass
+
+
+def last_note(state,d):
+    try:
+        key,detail=json.loads((state.parent/"clip-result").read_text())
+        if key==track_token(d) and isinstance(detail,str):
+            return detail[:100]
+    except (OSError,ValueError,TypeError):
+        pass
+    return ""
 
 
 def position(d):
@@ -222,6 +248,7 @@ def candidates(ydl,d,cache):
     seen=set()
     reserve=[]
     uncertain=[]
+    unverified=[]
     for query in queries:
         before=len(seen)
         hits=ydl.extract_info("ytsearch12:"+query,download=False)
@@ -231,6 +258,12 @@ def candidates(ydl,d,cache):
             topic_hint(entries,d)
         labels={h.get("id"):clip_label(h.get("title") or "") for h in entries if h}
         good=[]
+        # When thumbnail downloads fail, permit only a closely timed
+        # artist upload. Confirmed stills and Topic uploads stay excluded.
+        primary={a.replace(" ","") for a in artist}
+        owned={h.get("id") for h in entries if h and
+               clean(h.get("channel") or h.get("uploader") or "").replace(" ","").removesuffix("vevo") in primary
+               and h.get("duration") and d.get("duration") and abs(h["duration"]-d["duration"]/1000)<=12}
         ordered=ranked(entries,d)
         print("Video candidates",len(entries),"eligible",len(ordered),flush=True)
         for i,vid in enumerate(ordered):
@@ -245,13 +278,15 @@ def candidates(ydl,d,cache):
                 good.append(vid)
             elif labels.get(vid,0)>=1:
                 uncertain.append(vid)
+            elif vid in owned:
+                unverified.append(vid)
             # Delay probing the backup until the primary stream actually fails.
             if good or uncertain or len(seen)-before>=2:
                 reserve=[v for v in ordered[i+1:] if labels.get(v) and v not in seen]
                 break
         if good or uncertain:
             break
-    ids=good+uncertain+reserve[:1] if good or uncertain else []
+    ids=good+uncertain+reserve[:1] if good or uncertain else unverified[:1]
     if not ids:
         return []
     cache.mkdir(exist_ok=True,parents=True,mode=0o700)
@@ -473,6 +508,16 @@ def fetch(state,d,mark):
             result=(stream if desktop else limited_stream)(ydl,vid,cached)
             if result:
                 return result
+        if preferred(d) and ids==[preferred(d)]:
+            # One stale manual preference must not block automatic matching.
+            mark("fallback")
+            ignored=list(d.get("ignored",()))+ids
+            alternatives=candidates(ydl,dict(d,ignored=ignored),state.parent/"ranked-ids")
+            if alternatives:
+                mark("stream")
+                result=(stream if desktop else limited_stream)(ydl,alternatives[0],cached)
+                if result:
+                    return result
     if desktop:
         sys.exit(11)
     mark("standard")
@@ -509,6 +554,9 @@ def resolve(state,refresh=None):
         print("Video",name,round(time.monotonic()-begin,2),"s",flush=True)
         (state.parent/"video-stage").write_text(name)
     d=json.loads(state.read_text())
+    if not refresh:
+        (state.parent/"clip-result").unlink(missing_ok=True)
+        (state.parent/"mpv-active").unlink(missing_ok=True)
     local=local_clip(d)
     if refresh:
         vid,cache_name=refresh
@@ -525,6 +573,10 @@ def resolve(state,refresh=None):
     mark("native" if native_film() and os.getenv("ZERO_PANEL") else "mpv")
     if local:
         args=player_args(state,d,url,agent)
+        if native_film() and classic_mode():
+            (state.parent/"video-stage").write_text("alternate")
+            return run_mpv(classic_args(args),state).returncode
+        args=compiled_player(args)
         return os.execvp(args[0],args)
     if time.monotonic()-begin>1:
         print("Video resolved",round(time.monotonic()-begin,2),"s",flush=True)
@@ -553,9 +605,31 @@ def native_film():
             (Path.home()/".config/zero-music/native-film").is_file())
 
 
+def compiled_player(args):
+    if len(args)>2 and args[2].endswith("/film.py"):
+        binary=Path(args[2]).with_name("zero-film")
+        if os.access(binary,os.X_OK):
+            return [str(binary),*args[3:]]
+    return args
+
+
+def classic_mode():
+    return (Path.home()/".config/zero-music/classic").is_file()
+
+
+def classic_args(args):
+    # Original 73ce83e Wayland path. No second decoder runs in parallel.
+    opts=[a for a in args[3:-2] if not a.startswith(("--zm-frames=","--vo=",
+          "--msg-level=","--profile=","--hwdec="))]
+    return ["mpv",*opts,"--vo=wlshm,gpu","--video-unscaled=no","--keepaspect=yes",
+            "--force-window=no","--no-load-scripts","--sub-auto=no","--title=ZERO Music",
+            "--msg-level=all=status","--term-playing-msg=ZERO_PLAYING",
+            "--term-status-msg=","--",args[-1]]
+
+
 def player_args(state,d,url,agent):
     args=["mpv","--no-config","--fs-screen-name=HDMI-A-1","--no-ytdl","--no-audio","--fs","--no-osc","--osd-level=0",
-          "--no-input-default-bindings","--cache=yes","--cache-pause=no","--network-timeout=4","--demuxer-max-bytes=2MiB",
+          "--no-input-default-bindings","--cache=yes","--cache-pause=no","--network-timeout=4","--demuxer-max-bytes=1536KiB",
           "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--no-input-terminal","--terminal=yes","--msg-level=all=warn","--framedrop=vo",
           "--start=%.2f"%position(d),"--input-ipc-server="+str(state.parent/"movie.sock")]
     if os.environ.get("WAYLAND_DISPLAY"):
@@ -604,29 +678,33 @@ def run_mpv(args,state):
     import selectors
     from contextlib import ExitStack
     native=len(args)>2 and args[2].endswith("/film.py")
-    modern=native and bool(os.environ.get("ZERO_PANEL"))
+    classic="--term-playing-msg=ZERO_PLAYING" in args
+    modern=(native or classic) and bool(os.environ.get("ZERO_PANEL"))
     with ExitStack() as stack:
         stdin=subprocess.DEVNULL
-        if native:
+        if native or classic:
             # Keep signed URLs out of the process list.
             stdin=stack.enter_context(os.fdopen(os.memfd_create("clip-url"),"w+b"))
-            stdin.write(args[-1].encode())
+            stdin.write(args[-1].encode()+(b"\n" if classic else b""))
             stdin.seek(0)
-            args=[*args[:-1],"-"]
+            args=compiled_player([*args[:-1],"-"]) if native else [*args[:-2],"--playlist=-"]
         proc=stack.enter_context(subprocess.Popen(args,stdin=stdin,stdout=subprocess.PIPE,stderr=subprocess.STDOUT))
         selector=stack.enter_context(selectors.DefaultSelector())
         selector.register(proc.stdout,selectors.EVENT_READ)
         log=bytearray()
-        deadline=time.monotonic()+(13 if native else 7)
+        deadline=time.monotonic()+(13 if native or classic else 7)
+        handoff=state.parent/"mpv-active"
+        if classic:
+            stack.callback(handoff.unlink,missing_ok=True)
         extended=False
         while proc.poll() is None:
-            if native and not modern and deadline and not extended and time.monotonic()>deadline-7:
+            if (native or classic) and not modern and deadline and not extended and time.monotonic()>deadline-7:
                 # A running v2 supervisor only understands the older stages.
                 (state.parent/"video-stage").write_text("stream")
                 extended=True
             if deadline and time.monotonic()>=deadline:
                 try:
-                    ready=not native and json.loads(state.read_text()).get("movie")=="Клип"
+                    ready=not native and not classic and json.loads(state.read_text()).get("movie")=="Клип"
                 except (OSError,ValueError):
                     ready=False
                 if not ready:
@@ -638,9 +716,30 @@ def run_mpv(args,state):
                 chunk=os.read(proc.stdout.fileno(),4096)
                 if not chunk:
                     selector.unregister(proc.stdout)
+                if len(log)>=16384:
+                    del log[:-1024]
                 log.extend(chunk[:16384-len(log)])
+                if classic and deadline and b"ZERO_PLAYING" in log:
+                    deadline=None
+                    try:
+                        token=track_token(json.loads(state.read_text()))
+                        tmp=handoff.with_suffix(".tmp")
+                        tmp.write_text(f"{proc.pid} {token}")
+                        tmp.replace(handoff)
+                        (state.parent/"video-stage").write_text("presented")
+                        print("Video classic playing",flush=True)
+                    except (OSError,ValueError):
+                        proc.terminate()
+                        return subprocess.CompletedProcess(args,2,b"display unavailable")
                 if native and deadline and b"ZERO_FRAME " in log:
                     deadline=None
+                    if PARK_AFTER_START and args[0].endswith("/zero-film"):
+                        fd=proc.stdout.fileno()
+                        try:
+                            os.set_inheritable(fd,True)
+                            os.execv(args[0],[args[0],"--watch-child",str(proc.pid),str(fd)])
+                        except OSError:
+                            os.set_inheritable(fd,False)
         log.extend(proc.stdout.read(16384-len(log)))
         return subprocess.CompletedProcess(args,proc.returncode,bytes(log))
 
@@ -659,16 +758,34 @@ def play(state,plan):
         sock=state.parent/"movie.sock"
         sock.unlink(missing_ok=True)
         args=player_args(state,d,url,agent)
+        shared=len(args)>2 and args[2].endswith("/film.py")
+        direct=shared and (classic_mode() or attempt==1)
+        if direct:
+            args=classic_args(args)
+            print("Video classic fallback" if attempt else "Video classic requested",flush=True)
         print("Video mpv attempt",attempt+1,"at",round(position(d),1),"s",flush=True)
         if native_film() and os.environ.get("ZERO_PANEL"):
             (state.parent/"video-stage").write_text("native" if not attempt else "alternate")
         start=time.monotonic()
-        result=run_mpv(args,state=state)
+        try:
+            result=run_mpv(args,state=state)
+        except OSError as exc:
+            note(state,"Недоступен плеер · "+type(exc).__name__)
+            print("Video player unavailable",type(exc).__name__,flush=True)
+            return 2
         elapsed=time.monotonic()-start
         if not result.returncode:
+            note(state,"Клип завершён")
             return 0
         reason=failure_reason(result.stdout.decode(errors="replace"))
         print("Video mpv exit",result.returncode,reason,round(elapsed,2),"s",flush=True)
+        note(state,("mpv" if direct else "Видео")+" · "+reason)
+        if shared and not direct and not attempt and elapsed<=15 and (
+                result.returncode<0 or reason in ("display","mpv option","no display buffers",
+                "renderer initialization","decoder","first frame timeout","unknown")):
+            # A different media URL cannot fix missing Wayland/decoder buffers.
+            # Retry this very URL via the previous standalone player.
+            continue
         if attempt or elapsed>15 or result.returncode<0 or reason in (
                 "display","mpv option","no display buffers","renderer initialization"):
             stream_file(state,d).unlink(missing_ok=True)
@@ -787,6 +904,7 @@ class Movie:
         self.stats=PlaybackStats(self.state)
         self.stats.path.unlink(missing_ok=True)
         self.stage.unlink(missing_ok=True)
+        (self.state.parent/"mpv-active").unlink(missing_ok=True)
         self.sock.unlink(missing_ok=True)
         self.key=self.proc=None
         self.status=""
@@ -911,15 +1029,23 @@ class Movie:
 if __name__=="__main__":
     try:
         if sys.argv[1]=="--play":
+            PARK_AFTER_START=True
             with os.fdopen(int(sys.argv[3])) as src:
                 plan=json.load(src)
             sys.exit(play(Path(sys.argv[2]),plan))
         if sys.argv[1]=="--refresh":
-            resolve(Path(sys.argv[2]),sys.argv[3:5])
-        else:
-            resolve(Path(sys.argv[1]))
+            sys.exit(resolve(Path(sys.argv[2]),sys.argv[3:5]))
+        sys.exit(resolve(Path(sys.argv[1])))
+    except SystemExit as exc:
+        if exc.code in (10,11,13):
+            state=Path(sys.argv[2] if sys.argv[1] in ("--refresh","--play") else sys.argv[1])
+            note(state,{10:"Не найден подходящий клип",11:"Нет доступного видеопотока",
+                        13:"Нет yt-dlp"}[exc.code])
+        raise
     except ImportError:
+        note(Path(sys.argv[2] if sys.argv[1] in ("--refresh","--play") else sys.argv[1]),"Нет модуля поиска")
         sys.exit(13)
     except Exception as e:
+        note(Path(sys.argv[2] if sys.argv[1] in ("--refresh","--play") else sys.argv[1]),"Сбой поиска · "+type(e).__name__)
         print("Video unavailable",type(e).__name__,flush=True)
         sys.exit(12)

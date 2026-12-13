@@ -10,6 +10,10 @@ import subprocess
 import sys
 import time
 
+if __name__=="__main__" and sys.argv[1:]==["watch"]:
+    from playcheck import watch
+    sys.exit(watch())
+
 from gi.repository import GLib, Gio
 import bridge
 import focus
@@ -345,6 +349,10 @@ def serve():
                             movie.sync(now,env)
                         if decision=="stop" or (movie.key and movie.proc is None):
                             print("Video → cover",decision,movie.status,flush=True)
+                            if decision=="stop":
+                                cinema.note(STATE,"Показ остановлен для восстановления звука")
+                            elif not cinema.last_note(STATE,now) and movie.status:
+                                cinema.note(STATE,movie.status)
                             guard.fallback(now,audio=decision=="stop")
                             movie.stop()
                     except Exception as exc:
@@ -388,9 +396,13 @@ def status():
     elif not now.get("tv"):
         detail="встроенный экран"
     elif scene=="cover" and mode=="video":
-        detail="обложка до следующей песни"
+        detail=cinema.last_note(STATE,now) or "обложка до следующей песни"
     elif scene=="video":
         detail=now.get("movie") or "подготовка"
+        if not now.get("artist") or not now.get("title"):
+            detail="нет названия или исполнителя"
+        elif read(BASE/"mpv-active") and read(BASE/"video-stage")=="presented":
+            detail="отдельный mpv"
     else:
         detail=scene
     print("Режим",mode,"·",detail)
@@ -481,7 +493,7 @@ def main():
         "video","cover","nature","gestures-on","gestures-off","focus-on","focus-off","serve", "pair", "doctor", "auto", "local", "hdmi", "show", "hide", "audio-only", "lite", "full",
         "play", "pause", "previous", "next", "check-sink", "covers-on", "covers-off",
         "smooth", "standard", "buffered", "pipewire", "restore", "quiet", "visual",
-        "status","rollback"])
+        "status","watch","classic","modern","rollback"])
     action = parser.parse_args().action
     BASE.mkdir(mode=0o700, exist_ok=True)
     if action == "serve":
@@ -490,9 +502,33 @@ def main():
         status()
     elif action == "rollback":
         return subprocess.call([sys.executable,"-B",str(HERE/"upgrade.py"),"--rollback"])
-    elif action in cinema.MODES:
-        select_scene(action)
-        print("TV",action)
+    elif action=="watch":
+        from playcheck import watch
+        return watch(BASE)
+    elif action in cinema.MODES or action in ("classic","modern"):
+        mode=action if action in cinema.MODES else "video"
+        if action in ("classic","modern"):
+            bridge.CONFIG.mkdir(parents=True,exist_ok=True)
+            flag=bridge.CONFIG/"classic"
+            if action=="classic":
+                import shutil
+                if not shutil.which("mpv"):
+                    raise RuntimeError("Не найден mpv. Установи пакет mpv.")
+                flag.touch()
+            else:
+                flag.unlink(missing_ok=True)
+        if mode=="video" and selected_scene()=="video":
+            try:
+                current=json.loads(read(STATE,"{}"))
+            except ValueError:
+                current={}
+            # A failed clip is latched until the song or mode changes. Give
+            # even an already-running supervisor one full tick to clear it.
+            if action!="video" or current.get("scene")=="cover":
+                select_scene("cover")
+                time.sleep(1)
+        select_scene(mode)
+        print("TV",mode,("· mpv" if cinema.classic_mode() else "· авто") if mode=="video" else "")
     elif action in ("gestures-on","gestures-off"):
         GESTURES.parent.mkdir(parents=True,exist_ok=True)
         if action=="gestures-on":

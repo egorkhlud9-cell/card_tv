@@ -72,7 +72,7 @@ class Upgrade(unittest.TestCase):
         (video/"python").symlink_to("/usr/bin/python3")
         (home/"yt_dlp.py").touch()
         self.calls=home/"calls"
-        for name,action in (("systemctl",'case "$*" in *is-active*) exit 0;; *) exit 88;; esac'),
+        for name,action in (("mpv","exit 0"),("systemctl",'case "$*" in *is-active*) exit 0;; *) exit 88;; esac'),
             ("pactl",'case "$*" in get-default-sink) echo alsa_output.hdmi-stereo;; *list*) echo "[]";; *) exit 89;; esac'),
             ("sudo","exit 90")):
             cmd=self.cli.parent/name
@@ -90,12 +90,15 @@ class Upgrade(unittest.TestCase):
     def test_upgrade_twice_and_revert(self):
         self.command("bash","upgrade.sh")
         self.assertEqual(self.old.read_bytes(),(SOURCE/"receiver.py").read_bytes())
+        for name in ("zero-film","coast.png","dusk.png","playcheck.py"):
+            self.assertTrue((self.app/name).is_file())
         self.assertEqual((self.cfg/"scene").read_text(),"video")
         for flag in upgrade.FLAGS:
             self.assertTrue((self.cfg/flag).exists())
         self.assertIn("уже установлена",self.command("bash","upgrade.sh"))
         self.command(self.cli,"rollback")
         self.assertIn("previous version",self.old.read_text())
+        self.assertFalse((self.app/"zero-film").exists())
         self.assertEqual((self.app/"screen.so").read_text(),"old")
         self.assertEqual((self.cfg/"scene").read_text(),"nature")
         self.assertEqual((self.cfg/"buffer-ms").read_text(),"240")
@@ -118,4 +121,5 @@ class Upgrade(unittest.TestCase):
         self.assertEqual((self.app/"screen.so").read_text(),"old")
         self.assertEqual((self.run/"scene").read_text(),"nature")
         self.assertIn("previous version",self.old.read_text())
+        self.assertFalse((self.app/"zero-film").exists())
         self.assertFalse((self.run/"hidden").exists())

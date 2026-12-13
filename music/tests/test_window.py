@@ -141,6 +141,11 @@ class SingleSurface(unittest.TestCase):
         for path in HERE.glob("*.py"):
             shutil.copyfile(path,root/path.name)
         shutil.copyfile(SCREEN,root/"screen.so")
+        helper=SCREEN.with_name("zero-film")
+        if helper.exists():
+            shutil.copy2(helper,root/helper.name)
+        for name in ("dusk.png","coast.png"):
+            shutil.copyfile(HERE/name,root/name)
         flag=root/".config/zero-music/native-film"
         flag.parent.mkdir(parents=True)
         flag.touch()

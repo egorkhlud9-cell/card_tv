@@ -33,6 +33,7 @@ static struct wl_seat *seat;
 static struct wl_keyboard *kbd;
 static struct wl_pointer *pointer;
 static struct monitor monitors[12], *monitor;
+static int video_active;
 static int nmon, width,height,fw,fh,sw,sh, configured, closed, event;
 static double px,py;
 static struct slot slots[2];
@@ -139,7 +140,19 @@ static void drop(void *d,struct wl_registry *r,uint32_t id) {
     if (monitor && monitor->id==id) closed=-2;
 }
 static const struct wl_registry_listener reg_listener={.global=global,.global_remove=drop};
-static void freed(void *d,struct wl_buffer *b) { ((struct slot*)d)->busy=0; }
+/* Release pages only after Wayland has released the artwork. Both UI
+ * generations are invalidated on the way back from video. */
+static void discard_art(struct slot *s) {
+    if (!s->busy && s->pixels) {
+        int res=madvise(s->pixels,(size_t)fw*fh*4,MADV_REMOVE);
+        (void)res;
+    }
+}
+static void freed(void *d,struct wl_buffer *b) {
+    struct slot *s=d;
+    s->busy=0;
+    if (video_active) discard_art(s);
+}
 static const struct wl_buffer_listener b_listener={.release=freed};
 
 static int32_t score(const struct monitor *m,int tv) {
@@ -277,6 +290,7 @@ static void video_free(void *data,struct wl_buffer *b) {
 static const struct wl_buffer_listener video_listener={.release=video_free};
 
 void zm_video_close(void) {
+    video_active=0;
     if (!reader) return;
     atomic_store(&reader->online,0);
     for (int i=0;i<FRAME_COUNT;i++) {
@@ -320,6 +334,10 @@ int zm_video_show(void) {
     if (wl_display_flush(display)<0 && errno!=EAGAIN) {
         closed=-2;
         return 0;
+    }
+    if (!video_active) {
+        video_active=1;
+        for (int j=0;j<2;j++) discard_art(&slots[j]);
     }
     atomic_fetch_add(&reader->presented,1);
     return 1;

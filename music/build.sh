@@ -14,5 +14,6 @@ for name in xdg-shell viewporter; do
     "$scan" client-header "$xml" "$out/$name-client-protocol.h"
     "$scan" private-code "$xml" "$out/$name.c"
 done
-cc "${cflags[@]}" -fPIC -shared -Wl,-z,defs -I"$out" "$src/screen.c" \
-   "$out/xdg-shell.c" "$out/viewporter.c" -o "$out/screen.so" -lwayland-client -lm
+cc "${cflags[@]}" -fPIC -shared -Wl,-z,defs -I"$out" "$src/screen.c" "$src/film.c" \
+   "$out/xdg-shell.c" "$out/viewporter.c" -o "$out/screen.so" -lwayland-client -lm -ldl
+cc "${cflags[@]}" "$src/film-main.c" -L"$out" -Wl,-rpath,'$ORIGIN' -l:screen.so -o "$out/zero-film"
