@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 BASE = RUNTIME / "zero-music"
 STATE = BASE / "now.json"
 SCENE = BASE/"scene"
+DEFAULT_SCENE = bridge.CONFIG/"scene"
 GESTURES = bridge.CONFIG/"gestures"
 MODE = BASE / "output"
 HIDDEN = BASE / "hidden"
@@ -41,6 +42,17 @@ def write(path, data):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(data)
     tmp.replace(path)
+
+
+def select_scene(mode):
+    bridge.CONFIG.mkdir(parents=True,exist_ok=True)
+    write(DEFAULT_SCENE,mode)
+    write(SCENE,mode)
+
+
+def selected_scene():
+    mode=read(SCENE) or read(DEFAULT_SCENE)
+    return mode if mode in cinema.MODES else "cover"
 
 
 def stamp(now, old, clock):
@@ -171,12 +183,26 @@ class VideoGuard:
 
     def reset(self):
         self.key=self.since=self.empty=None
+        self.blocked=False
+        self.recovered=False
+        self.delay=2
+
+    def fallback(self,now,audio=False):
+        self.key=cinema.track(now)
+        self.since=self.empty=None
+        if audio and not self.recovered:
+            self.recovered=True
+            self.delay=7
+        else:
+            self.blocked=True
 
     def check(self,now,clock,stats,running):
         key=cinema.track(now)
         if self.key!=key:
             self.reset()
             self.key=key
+        if self.blocked:
+            return "hold"
         if not now["playing"]:
             self.empty=self.since=None
             return "play" if running else "wait"
@@ -196,7 +222,7 @@ class VideoGuard:
             return "play"
         if self.since is None:
             self.since=clock
-        return "play" if clock-self.since>=2 else "wait"
+        return "play" if clock-self.since>=self.delay else "wait"
 
 
 def serve():
@@ -281,14 +307,21 @@ def serve():
                 if ready and last_error == "no PCM":
                     last_error = None
                 stamp(now, old, clock)
-                scene=read(SCENE,"cover")
+                scene=selected_scene()
                 env=pick_display(options,tv)
                 visible=tv and plugged and env and not AUDIO_ONLY.exists() and not HIDDEN.exists()
                 if gesture.update(now if visible and GESTURES.exists() else None,clock):
                     scene=cinema.MODES[(cinema.MODES.index(scene)+1)%3]
-                    write(SCENE,scene)
+                    select_scene(scene)
                     print("Scene",scene,flush=True)
+                # Honor repeat-one and explicit seeks back to the beginning.
+                if (old and cinema.track(old)==cinema.track(now) and now["playing"]
+                        and cinema.position(now)<4 and cinema.position(old)>15):
+                    guard.reset()
+                    movie.stop()
                 now["scene"]=scene if tv else "cover"
+                if guard.blocked and guard.key==cinema.track(now):
+                    now["scene"]="cover"
                 if movie.key and (scene!="video" or not visible or movie.key!=cinema.track(now)):
                     movie.stop()
                 now["movie"]=movie.status if scene=="video" else ""
@@ -304,14 +337,12 @@ def serve():
                             movie.sync(now,env)
                         if decision=="stop" or (movie.key and movie.proc is None):
                             print("Video → cover",decision,movie.status,flush=True)
-                            write(SCENE,"cover")
+                            guard.fallback(now,audio=decision=="stop")
                             movie.stop()
-                            guard.reset()
                     except Exception as exc:
                         print("Video → cover",type(exc).__name__,flush=True)
-                        write(SCENE,"cover")
+                        guard.fallback(now)
                         movie.stop()
-                        guard.reset()
                 else:
                     guard.reset()
                     if movie.key:
@@ -335,6 +366,7 @@ def serve():
 
 
 def doctor():
+    print("Режим",selected_scene(),read(BASE/"video-stats"))
     print("TV focus", "on" if focus.FLAG.exists() else "off",read(focus.STATE))
     print("Маршрут", read(MODE, "auto"), "· HDMI", "подключён" if hdmi_connected() else "отключён")
     for args in (("systemctl", "--user", "is-active", "zero-music.service"),
@@ -395,7 +427,7 @@ def main():
     if action == "serve":
         serve()
     elif action in cinema.MODES:
-        write(SCENE,action)
+        select_scene(action)
         print("TV",action)
     elif action in ("gestures-on","gestures-off"):
         GESTURES.parent.mkdir(parents=True,exist_ok=True)

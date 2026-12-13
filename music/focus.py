@@ -13,8 +13,6 @@ def eligible(exe, units):
         return "panel"
     if "zeroclaw.service" in units and Path(exe).name == "zeroclaw":
         return "zeroclaw"
-    if "zero-tv-remote.service" in units and Path(exe).name.startswith("python3"):
-        return "zero-tv-remote"
     return None
 
 

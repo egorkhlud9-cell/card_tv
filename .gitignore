@@ -9,5 +9,4 @@ venv/
 .vscode/
 dist/
 build/
-zero-tv
 *.tar.gz

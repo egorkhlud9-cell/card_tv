@@ -18,7 +18,6 @@ class TVTests(unittest.TestCase):
         for exe in ("labwc","pipewire","wireplumber","ssh","bluealsa","pcmanfm","python3","zeroclaw"):
             self.assertIsNone(focus.eligible("/usr/bin/"+exe,[]))
         self.assertEqual(focus.eligible("/usr/bin/wf-panel-pi",[]),"panel")
-        self.assertEqual(focus.eligible("/usr/bin/python3.13",["zero-tv-remote.service"]),"zero-tv-remote")
 
     def test_restore_only_owned_stop(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(focus,"STATE",Path(folder)/"held"), \

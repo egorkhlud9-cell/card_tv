@@ -15,16 +15,57 @@ if [[ "${1:-}" == "--skip" ]]; then
     touch "$HOME/.config/zero-music/skip-clips/$2"
     echo "Пропускаю $2"
 fi
-"$cli" cover
 if ! command -v mpv >/dev/null || ! "$bin/python" -c 'import yt_dlp' 2>/dev/null; then
     bash "$src/video-install.sh"
 fi
 mkdir -p videos
-for file in cinema.py video-link.py; do
-    "$bin/python" -B -c 'import sys;compile(open(sys.argv[1]).read(),sys.argv[1],"exec")' "$src/$file"
-    install -m 644 "$src/$file" "$file.new"
-    mv -f "$file.new" "$file"
+/usr/bin/python3 -B - "$src" <<'CHECK'
+import sys
+sys.path.insert(0,sys.argv[1])
+import receiver,focus,cinema
+CHECK
+"$bin/python" -B -c 'import sys;sys.path.insert(0,sys.argv[1]);import cinema' "$src"
+changed=no
+for file in receiver.py focus.py cinema.py video-link.py; do
+    if ! cmp -s "$src/$file" "$file"; then changed=yes; fi
 done
+if [[ "$changed" == yes ]]; then
+    # Update the in-memory supervisor as well as future child processes.
+    saved=$(mktemp -d "$app/previous-video.XXXXXXXX")
+    for file in receiver.py focus.py cinema.py video-link.py; do
+        if [[ -f "$file" ]]; then cp -p "$file" "$saved/"; fi
+        perm=644
+        if [[ "$file" == receiver.py ]]; then perm=755; fi
+        install -m "$perm" "$src/$file" "$file.new"
+    done
+    echo "Обновление ZERO Music. Копия прежней версии — $saved"
+    systemctl --user stop zero-music.service
+    rollback() {
+        trap - ERR
+        cp -p "$saved"/*.py "$app/"
+        systemctl --user restart zero-music.service
+        echo 'Ошибка запуска. Возвращена прежняя версия.' >&2
+        exit 1
+    }
+    trap rollback ERR
+    for file in receiver.py focus.py cinema.py video-link.py; do mv -f "$file.new" "$file"; done
+    "$cli" cover
+    systemctl --user start zero-music.service
+    sleep 2
+    systemctl --user is-active --quiet zero-music.service
+    trap - ERR
+else
+    "$cli" cover
+    systemctl --user start zero-music.service
+fi
+if [[ "${1:-}" == "--retire-tv" ]]; then
+    for unit in zero-tv-ui.service zero-tv-remote.service; do
+        if [[ -f "$HOME/.config/systemd/user/$unit" ]]; then
+            systemctl --user disable --now "$unit"
+        fi
+    done
+    "$cli" auto
+fi
 install -m 755 "$src/next-clip.sh" "$HOME/.local/bin/zero-next-clip"
 if [[ "${1:-}" == "--prefer" ]]; then
     [[ $# == 4 && "$4" =~ ^[a-zA-Z0-9_-]{11}$ ]] || { echo 'Usage: --prefer artist title video-ID'; exit 1; }
@@ -56,7 +97,7 @@ mpv --version | head -1 || true
 sleep 1
 since=$(date '+%Y-%m-%d %H:%M:%S')
 "$cli" video
-echo 'Оставь одну песню включённой. Проверяю запуск клипа.'
+echo 'Автопоиск включён для всех треков. Проверяю первый запуск.'
 /usr/bin/python3 -B - <<'PY'
 import os,json,time
 from pathlib import Path
@@ -79,8 +120,21 @@ while time.monotonic()-start<63:
         print(f"{elapsed:.1f} с · {status}",flush=True)
         last=status
     if status=="Клип":
+        for _ in range(24):
+            try:
+                sample=(state.parent/"video-stats").read_text()
+                if sample:
+                    print(sample,flush=True)
+                    break
+            except OSError:
+                pass
+            time.sleep(.4)
         break
     if elapsed>3 and d.get("scene")=="cover" and d.get("tv"):
+        print("На этой песне останется обложка. Следующий трек проверится автоматически.")
+        break
+    if elapsed>6 and d and not d.get("tv"):
+        print("Автопоиск ждёт активного HDMI.")
         break
     if elapsed>6 and not d.get("playing"):
         print("Запусти песню на телефоне. Режим уже выбран.")

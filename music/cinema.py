@@ -193,13 +193,17 @@ def choose(entries,d):
     return ids[0] if ids else None
 
 
+def match_file(d,cache):
+    key=hashlib.sha256(("film5:"+json.dumps(track(d)[1:])).encode()).hexdigest()
+    return cache/key
+
+
 def candidates(ydl,d,cache):
     chosen=preferred(d)
     if chosen:
         print("Video preferred",chosen,flush=True)
         return [chosen]
-    key=hashlib.sha256(("film4:"+json.dumps(track(d)[1:])).encode()).hexdigest()
-    saved=cache/key
+    saved=match_file(d,cache)
     if saved.is_file() and time.time()-saved.stat().st_mtime<86400:
         ids=[v for v in saved.read_text().split() if re.fullmatch("[a-zA-Z0-9_-]{11}",v) and not rejected(v,d)]
         if ids:
@@ -209,11 +213,17 @@ def candidates(ydl,d,cache):
         return []
     song=clean(d["title"])
     suffix="клип" if re.search("[а-я]",song) else "official video"
-    queries=[artist[0]+" "+song+" "+suffix, artist[1 if len(artist)>1 else 0]+" "+song]
+    # YouTube Music joins credits with localized separators. Lead with the
+    # primary artist, then try the full credits without a video qualifier.
+    lead=artist[1] if len(artist)>1 else artist[0]
+    queries=[lead+" "+song+" "+suffix,artist[0]+" "+song]
+    if not song:
+        return []
     seen=set()
     reserve=[]
     uncertain=[]
     for query in queries:
+        before=len(seen)
         hits=ydl.extract_info("ytsearch12:"+query,download=False)
         entries=list(hits.get("entries") or [])
         labels={h.get("id"):clip_label(h.get("title") or "") for h in entries if h}
@@ -230,19 +240,19 @@ def candidates(ydl,d,cache):
             elif motion is True:
                 print("Video motion detected",vid,flush=True)
                 good.append(vid)
-            elif labels.get(vid,0)>=2:
+            elif labels.get(vid,0)>=1:
                 uncertain.append(vid)
             # Delay probing the backup until the primary stream actually fails.
-            if good or uncertain or len(seen)>=4:
+            if good or uncertain or len(seen)-before>=2:
                 reserve=[v for v in ordered[i+1:] if labels.get(v) and v not in seen]
                 break
-        if good or uncertain or len(seen)>=4:
+        if good or uncertain:
             break
     ids=good+uncertain+reserve[:1] if good or uncertain else []
     if not ids:
         return []
     cache.mkdir(exist_ok=True,parents=True,mode=0o700)
-    saved.write_text(ids[0])
+    saved.write_text(" ".join(ids[:2]))
     for stale in sorted(cache.iterdir(),key=lambda f:f.stat().st_mtime,reverse=True)[80:]:
         stale.unlink(missing_ok=True)
     return ids[:3]
@@ -297,7 +307,7 @@ def backup_format(info):
         url=f.get("url") or ""
         height=f.get("height") or 0
         if (url==info["url"] or not valid(url) or f.get("has_drm")
-                or not 0<height<=480 or not str(f.get("vcodec")).startswith("avc1")
+                or (f.get("fps") or 0)>30 or not 0<height<=480 or not str(f.get("vcodec")).startswith("avc1")
                 or not (hls(f) or f.get("protocol")=="https")):
             continue
         score=(hls(f)!=hls(info),height<=360, -abs(360-height),f.get("acodec")=="none")
@@ -378,6 +388,23 @@ def local_clip(d):
                 return str(path)
 
 
+def video_format(state):
+    # Avoid high-frame-rate encodes. Only request the smaller rendition
+    # after sustained measured drops, and let the next session retry 360p.
+    try:
+        economy=0<=time.time()-(state.parent/"video-economy").stat().st_mtime<1200
+    except OSError:
+        economy=False
+    choices=[]
+    for height in ((240,360) if economy else (360,)):
+        for transport in ("protocol=https","protocol^=m3u8"):
+            choices.append(f"bv*[height<={height}][fps<=?30][vcodec^=avc1][{transport}]")
+    choices.extend(["bv*[height<=360][fps<=?30][protocol^=m3u8]",
+                    "bv*[height<=360][fps<=?30][protocol=https]",
+                    "bv*[height<=480][fps<=?30][vcodec^=avc1][protocol^=http]"])
+    return "/".join(choices)
+
+
 def fetch(state,d,mark):
     cached=stream_file(state,d)
     result=hot(state,d)
@@ -401,7 +428,7 @@ def fetch(state,d,mark):
     from yt_dlp import YoutubeDL
     opts=dict(extract_flat="in_playlist",quiet=True,logger=VideoLog(),socket_timeout=5,
               retries=0,extractor_retries=0,noplaylist=True,
-              format="bv*[height<=360][vcodec^=avc1][protocol=https]/bv*[height<=360][protocol^=m3u8]/bv*[height<=360][protocol=https]/bv*[height<=480][vcodec^=avc1][protocol^=http]")
+              format=video_format(state))
     # Stay on the lightweight client for the first pass, without starting Deno.
     light=dict(opts,js_runtimes={},extractor_args={"youtube":{
         "player_client":["visionos"],"player_skip":["js","initial_data","webpage"],
@@ -516,7 +543,9 @@ def player_args(state,d,url,agent):
           "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--no-input-terminal","--terminal=yes","--msg-level=all=warn","--framedrop=vo",
           "--start=%.2f"%position(d),"--input-ipc-server="+str(state.parent/"movie.sock")]
     if os.environ.get("WAYLAND_DISPLAY"):
-        args.extend(["--vo=wlshm,gpu"])
+        args.extend(["--profile=fast,sw-fast","--vo=gpu,wlshm",
+                     "--gpu-context=wayland","--gpu-api=opengl","--hwdec=auto-safe",
+                     "--cscale=bilinear","--no-sub","--no-interpolation"])
     if d.get("duration"):
         args.append("--end=%.3f"%(d["duration"]/1000))
     if agent and agent.isprintable():
@@ -614,11 +643,70 @@ def play(state,plan):
 
 
 
+def remember_match(state,d,success):
+    # Only promote a video once mpv reports playback. No signed links on disk.
+    try:
+        if local_clip(d) or preferred(d):
+            return
+        saved=match_file(d,state.parent/"ranked-ids")
+        if not success:
+            saved.unlink(missing_ok=True)
+            return
+        vid=json.loads(stream_file(state,d).read_text())[2]
+        if re.fullmatch(r"[a-zA-Z0-9_-]{11}",vid) and saved.exists():
+            ids=[v for v in saved.read_text().split() if v!=vid]
+            saved.write_text(" ".join([vid]+ids[:1]))
+    except (OSError,ValueError,TypeError,KeyError,IndexError):
+        pass
+
+
+class PlaybackStats:
+    # mpv exposes source FPS and cumulative drops, not TV scanout timestamps.
+    fields=("current-vo","hwdec-current","height","container-fps",
+            "frame-drop-count","decoder-frame-drop-count","time-pos")
+
+    def __init__(self,state):
+        self.path=state.parent/"video-stats"
+        self.last=None
+        self.slow=0
+        self.reported=None
+
+    def sample(self,data,clock):
+        vo,hw,height,fps,vo_drop,dec_drop,pos=(data.get(k) for k in self.fields)
+        if not all(isinstance(v,(int,float)) for v in (fps,vo_drop,pos)) or not 0<fps<240:
+            return
+        drops=vo_drop+(dec_drop or 0)
+        old=self.last
+        self.last=(clock,pos,drops)
+        if not old:
+            return
+        elapsed=clock-old[0]
+        played=pos-old[1]
+        lost=drops-old[2]
+        if not 2<=elapsed<=6 or abs(played-elapsed)>.5 or lost<0:
+            self.slow=0
+            return
+        shown=min(fps,max(0,(played*fps-lost)/elapsed))
+        self.slow=self.slow+1 if shown<fps*.84 else 0
+        try:
+            if self.slow==2:
+                (self.path.parent/"video-economy").touch()
+                print("Video adaptive 240p next search",flush=True)
+            line=f"{vo} · {hw or 'software'} · {height}p · ~{shown:.1f}/{fps:.1f} FPS · пропущено {lost} за {elapsed:.1f} с"
+            self.path.write_text(line)
+            if self.reported is None or clock-self.reported>=30 or self.slow==2:
+                print("Video stats",line,flush=True)
+                self.reported=clock
+        except OSError:
+            pass
+
+
 class Movie:
     def __init__(self,state):
         self.state=state
         self.stage=state.parent/"video-stage"
         self.sock=state.parent/"movie.sock"
+        self.stats=PlaybackStats(state)
         self.key=self.proc=None
         self.status=""
 
@@ -629,6 +717,8 @@ class Movie:
             except ProcessLookupError:
                 pass
             self.proc.wait()
+        self.stats=PlaybackStats(self.state)
+        self.stats.path.unlink(missing_ok=True)
         self.stage.unlink(missing_ok=True)
         self.sock.unlink(missing_ok=True)
         self.key=self.proc=None
@@ -657,6 +747,8 @@ class Movie:
         if self.proc.poll() is not None:
             code=self.proc.returncode
             self.status={0:"Клип завершён",10:"Нет совпадения",11:"Нет видеопотока",12:"Ошибка поиска",13:"Нет yt-dlp"}.get(code,"Ошибка плеера")
+            if code:
+                remember_match(self.state,d,False)
             if code and self.phase=="mpv":
                 stream_file(self.state,d).unlink(missing_ok=True)
             print("Video exit",code,self.status,flush=True)
@@ -687,8 +779,11 @@ class Movie:
             commands.append(["set_property","pause",not d["playing"]])
         jumped=self.last is not None and abs(pos-self.last-(now-self.at if self.playing else 0))>1.5
         check=self.status!="Клип" or jumped or now>=self.check_at
+        metrics=check and self.status=="Клип" and self.playing and d["playing"] and not jumped
+        values={}
         if check:
-            commands.append(["get_property","time-pos"])
+            fields=self.stats.fields if metrics else ("time-pos",)
+            commands.extend(["get_property",prop] for prop in fields)
         if commands:
             try:
                 with socket.socket(socket.AF_UNIX) as s:
@@ -697,22 +792,30 @@ class Movie:
                     s.sendall(b"".join((json.dumps({"command":c,"request_id":i})+"\n").encode() for i,c in enumerate(commands,1)))
                     if check:
                         with s.makefile("rb") as stream:
-                            for _ in range(10):
+                            for _ in range(18):
                                 line=stream.readline(16384)
                                 if not line:
                                     return
                                 reply=json.loads(line)
-                                if reply.get("request_id")!=len(commands):
+                                idx=reply.get("request_id")
+                                if isinstance(idx,int) and 1<=idx<=len(commands):
+                                    values[commands[idx-1][1]]=reply.get("data")
+                                if idx!=len(commands):
                                     continue
                                 actual=reply.get("data")
                                 if not isinstance(actual,(int,float)):
                                     return
                                 self.check_at=now+3
+                                if metrics:
+                                    self.stats.sample(values,now)
+                                else:
+                                    self.stats.last=None
                                 if (jumped or now>=self.seek_at) and abs(actual-pos)>.85:
                                     target=min(pos,max(0,d["duration"]/1000-.1)) if d.get("duration") else pos
                                     cmd={"command":["seek",target,"absolute+exact"]}
                                     s.sendall((json.dumps(cmd)+"\n").encode())
                                     self.seek_at=now+6
+                                    self.stats.last=None
                                     print("Video sync",round(actual,1),"->",round(target,1),flush=True)
                                 break
                             else:
@@ -721,6 +824,7 @@ class Movie:
                 return
         self.last,self.at,self.playing=pos,now,d["playing"]
         if self.status!="Клип":
+            remember_match(self.state,d,True)
             print("Video ready",round(time.monotonic()-self.start,2),"s",flush=True)
         self.status="Клип"
 
