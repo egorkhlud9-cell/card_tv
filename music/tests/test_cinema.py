@@ -36,6 +36,7 @@ class MovieTests(unittest.TestCase):
             f.write_text(json.dumps(D))
             cinema.resolve(f)
             self.assertIn("--no-audio",execute.call_args.args[1])
+            self.assertIn("--end=210.000",execute.call_args.args[1])
             self.assertIn("height<=360",module.YoutubeDL.call_args.args[0]["format"])
 
     def test_dynasty(self):
@@ -81,8 +82,35 @@ class MovieTests(unittest.TestCase):
         module=Mock()
         ydl=Mock()
         module.YoutubeDL.return_value=nullcontext(ydl)
-        ydl.extract_info.side_effect=[{"entries":[H]},ValueError(),{"url":"https://r1.googlevideo.com/test"}]
+        ydl.extract_info.side_effect=[{"entries":[H,dict(H,id="12345abcdef")]},ValueError(),{"url":"https://r1.googlevideo.com/test"}]
         with tempfile.TemporaryDirectory() as folder,patch.dict("sys.modules",{"yt_dlp":module}):
             stages=[]
             cinema.fetch(Path(folder)/"now",D,stages.append)
             self.assertEqual(stages,["stream","fallback"])
+
+    def test_views_within_duration_window(self):
+        pop=dict(H,id="12345abcdef",duration=222,view_count=2000000)
+        self.assertEqual(cinema.choose([dict(H,view_count=777),pop],D),pop["id"])
+        for duration in (170,270):
+            self.assertEqual(cinema.choose([dict(pop,duration=duration),H],D),H["id"])
+
+    def test_seek_after_loading(self):
+        from io import BytesIO
+        from contextlib import nullcontext
+        with tempfile.TemporaryDirectory() as folder,patch("cinema.socket.socket") as make:
+            player=cinema.Movie(Path(folder)/"now")
+            player.key=cinema.track(D)
+            player.proc=Mock()
+            player.proc.poll.return_value=None
+            player.sock.touch()
+            player.last=player.playing=None
+            player.check_at=player.seek_at=0
+            player.status="Клип"
+            sock=Mock()
+            make.return_value=nullcontext(sock)
+            sock.makefile.return_value=BytesIO(b'{"request_id":2,"data":47.3}\n')
+            player.sync(dict(D,anchor=52000,since=cinema.time.monotonic()),{})
+            cmd=json.loads(sock.sendall.call_args.args[0])["command"]
+            self.assertEqual(cmd[0],"seek")
+            self.assertAlmostEqual(cmd[1],52,delta=.1)
+            self.assertEqual(cmd[2],"absolute+exact")

@@ -60,12 +60,12 @@ def artists(value):
     return [a for a in map(clean,[value]+parts) if a]
 
 
-def choose(entries,d):
+def ranked(entries,d):
     song=clean(d["title"])
     names=artists(d["artist"])
     if not song or not names:
-        return None
-    best=None
+        return []
+    matches={}
     for hit in entries:
         if not hit or not re.fullmatch(r"[a-zA-Z0-9_-]{11}",hit.get("id") or ""):
             continue
@@ -82,39 +82,51 @@ def choose(entries,d):
         if any(" "+tag+" " in words and tag not in song for tag in ("remix","cover","live","slowed","sped up","кавер","ремикс")):
             continue
         length=hit.get("duration") or 0
-        delta=abs(length-d["duration"]/1000) if length and d.get("duration") else 10
+        known=bool(length and d.get("duration"))
+        gap=length-d["duration"]/1000 if known else 0
         clip=bool(re.search(r"video|клип|\bmv\b",name,re.I))
-        if delta>(100 if clip else 28) or length>1200:
+        if gap < -12 or gap>(100 if clip else 28) or length>1200:
             continue
-        score=55*clip+15*owner-min(40,delta)
-        if best is None or score>best[0]:
-            best=(score,hit["id"])
-    return best and best[1]
+        # A comparable running time comes first. Within a band prefer views.
+        band=2 if known and -5<=gap<=15 else 1 if not known or abs(gap)<=35 else 0
+        views=int(hit.get("view_count") or 0)
+        matches[hit["id"]]=(band,views,clip,owner,-abs(gap))
+    return sorted(matches,key=matches.get,reverse=True)
 
 
-def lookup(ydl,d,cache):
-    key=hashlib.sha256((d["artist"]+"\n"+d["title"]).encode()).hexdigest()
+def choose(entries,d):
+    ids=ranked(entries,d)
+    return ids[0] if ids else None
+
+
+def candidates(ydl,d,cache):
+    key=hashlib.sha256(json.dumps(track(d)[1:]).encode()).hexdigest()
     saved=cache/key
     if saved.is_file() and time.time()-saved.stat().st_mtime<86400:
-        vid=saved.read_text().strip()
-        if re.fullmatch("[a-zA-Z0-9_-]{11}",vid):
-            return vid
+        ids=[v for v in saved.read_text().split() if re.fullmatch("[a-zA-Z0-9_-]{11}",v)]
+        if ids:
+            return ids
     artist=artists(d["artist"])
     if not artist:
-        return None
+        return []
     song=clean(d["title"])
     suffix="клип" if re.search("[а-я]",song) else "official video"
     queries=[artist[0]+" "+song+" "+suffix, song+" "+artist[-1]]
     for query in queries:
         hits=ydl.extract_info("ytsearch12:"+query,download=False)
-        vid=choose(hits.get("entries",[]),d)
-        if vid:
+        ids=ranked(hits.get("entries",[]),d)
+        if ids:
             cache.mkdir(exist_ok=True,parents=True,mode=0o700)
-            saved.write_text(vid)
+            saved.write_text(" ".join(ids[:3]))
             for stale in sorted(cache.iterdir(),key=lambda f:f.stat().st_mtime,reverse=True)[80:]:
                 stale.unlink(missing_ok=True)
-            return vid
-    return None
+            return ids[:3]
+    return []
+
+
+def lookup(ydl,d,cache):
+    ids=candidates(ydl,d,cache)
+    return ids[0] if ids else None
 
 
 def valid(url):
@@ -124,7 +136,7 @@ def valid(url):
 
 def stream_file(state,d):
     tag=hashlib.sha256(json.dumps(track(d)[1:]).encode()).hexdigest()
-    return state.parent/("stream-"+tag)
+    return state.parent/("stream2-"+tag)
 
 
 def fetch(state,d,mark):
@@ -138,31 +150,29 @@ def fetch(state,d,mark):
         except (ValueError,OSError,TypeError):
             pass
     from yt_dlp import YoutubeDL
-    opts=dict(extract_flat="in_playlist",quiet=True,no_warnings=True,socket_timeout=4,
+    opts=dict(extract_flat="in_playlist",quiet=True,no_warnings=True,socket_timeout=6,
               retries=0,extractor_retries=0,noplaylist=True,
-              format="bv*[height<=360][vcodec^=avc1][protocol^=m3u8]/bv*[height<=360][ext=mp4][protocol=https]/bv*[height<=360][protocol=https]")
-    fast=dict(opts,extractor_args={"youtube":{"player_client":["web_safari"],"skip":["dash","translated_subs"]}})
-    for attempt,config in enumerate((fast,opts)):
-        with YoutubeDL(config) as ydl:
-            if not attempt:
-                vid=lookup(ydl,d,state.parent/"video-ids")
-                if not vid:
-                    sys.exit(10)
-                print("Video selected",vid,flush=True)
-                mark("stream")
-            else:
-                mark("fallback")
+              format="bv*[height<=360][vcodec^=avc1][protocol=https]/bv*[height<=360][protocol^=m3u8]/bv*[height<=360][protocol=https]/bv*[height<=480][vcodec^=avc1][protocol^=http]")
+    with YoutubeDL(opts) as ydl:
+        ids=candidates(ydl,d,state.parent/"ranked-ids")
+        if not ids:
+            sys.exit(10)
+        for attempt,vid in enumerate(ids[:2]):
+            print("Video selected",vid,flush=True)
+            mark("fallback" if attempt else "stream")
             try:
                 info=ydl.extract_info("https://www.youtube.com/watch?v="+vid,download=False)
                 url=info.get("url") or ""
                 agent=(info.get("http_headers") or {}).get("User-Agent","")
                 if valid(url):
                     cached.write_text(json.dumps([url,agent]))
-                    for stale in sorted(state.parent.glob("stream-*"),key=lambda f:f.stat().st_mtime,reverse=True)[8:]:
+                    for stale in sorted(cached.parent.glob("stream2-*"),key=lambda f:f.stat().st_mtime,reverse=True)[8:]:
                         stale.unlink(missing_ok=True)
+                    print("Video format",info.get("format_id"),info.get("height"),flush=True)
                     return url,agent
             except Exception as exc:
-                print("Video stream failed",type(exc).__name__,flush=True)
+                reason=re.sub(r"https?://\S+","[url]",str(exc))[:220]
+                print("Video stream failed",type(exc).__name__,reason,flush=True)
     sys.exit(11)
 
 
@@ -180,6 +190,8 @@ def resolve(state):
           "--no-input-default-bindings","--cache=yes","--cache-pause=no","--network-timeout=6","--demuxer-max-bytes=2MiB",
           "--demuxer-max-back-bytes=256KiB","--vd-lavc-threads=2","--really-quiet",
           "--start=%.2f"%position(d),"--input-ipc-server="+str(state.parent/"movie.sock")]
+    if d.get("duration"):
+        args.append("--end=%.3f"%(d["duration"]/1000))
     if agent and agent.isprintable():
         args.append("--user-agent="+agent)
     if not d["playing"]:
@@ -217,6 +229,7 @@ class Movie:
             self.start=time.monotonic()
             self.phase="search"
             self.phase_at=self.start
+            self.check_at=self.seek_at=0
             self.last=None
             self.playing=None
             if not (BIN/"python").is_file():
@@ -235,14 +248,14 @@ class Movie:
             self.proc=None
             return
         if self.status!="Клип":
-            phases={"search":("Поиск клипа",15),"stream":("Загрузка видео",12),
-                    "fallback":("Другой формат",8),"mpv":("Запуск видео",10)}
+            phases={"search":("Поиск клипа",15),"stream":("Загрузка видео",24),
+                    "fallback":("Другой клип",15),"mpv":("Запуск видео",10)}
             phase=self.stage.read_text().strip() if self.stage.exists() else ""
             clock=time.monotonic()
             if phase in phases and phase!=self.phase:
                 self.phase,self.phase_at=phase,clock
                 self.status=phases[phase][0]
-            if clock-self.phase_at>phases[self.phase][1] or clock-self.start>30:
+            if clock-self.phase_at>phases[self.phase][1] or clock-self.start>40:
                 print("Video timeout",self.phase,round(clock-self.start,1),"s",flush=True)
                 self.stop()
                 if self.phase=="mpv":
@@ -257,25 +270,36 @@ class Movie:
         commands=[]
         if self.playing!=d["playing"]:
             commands.append(["set_property","pause",not d["playing"]])
-        if self.last is not None and abs(pos-self.last-(now-self.at if self.playing else 0))>3:
-            commands.append(["seek",pos,"absolute+keyframes"])
-        if self.status!="Клип":
-            commands.append(["get_property","video-out-params"])
+        jumped=self.last is not None and abs(pos-self.last-(now-self.at if self.playing else 0))>1.5
+        check=self.status!="Клип" or jumped or now>=self.check_at
+        if check:
+            commands.append(["get_property","time-pos"])
         if commands:
             try:
                 with socket.socket(socket.AF_UNIX) as s:
-                    s.settimeout(.03)
+                    s.settimeout(.04)
                     s.connect(str(self.sock))
-                    s.sendall(b"".join((json.dumps({"command":c})+"\n").encode() for c in commands))
-                    if self.status!="Клип":
+                    s.sendall(b"".join((json.dumps({"command":c,"request_id":i})+"\n").encode() for i,c in enumerate(commands,1)))
+                    if check:
                         with s.makefile("rb") as stream:
                             for _ in range(10):
                                 line=stream.readline(16384)
                                 if not line:
                                     return
-                                params=json.loads(line).get("data")
-                                if isinstance(params,dict) and params.get("w"):
-                                    break
+                                reply=json.loads(line)
+                                if reply.get("request_id")!=len(commands):
+                                    continue
+                                actual=reply.get("data")
+                                if not isinstance(actual,(int,float)):
+                                    return
+                                self.check_at=now+3
+                                if (jumped or now>=self.seek_at) and abs(actual-pos)>.85:
+                                    target=min(pos,max(0,d["duration"]/1000-.1)) if d.get("duration") else pos
+                                    cmd={"command":["seek",target,"absolute+exact"]}
+                                    s.sendall((json.dumps(cmd)+"\n").encode())
+                                    self.seek_at=now+6
+                                    print("Video sync",round(actual,1),"->",round(target,1),flush=True)
+                                break
                             else:
                                 return
             except (OSError,ValueError):
