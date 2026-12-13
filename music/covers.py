@@ -14,6 +14,16 @@ LOCAL = Path.home()/".local/share/zero-music/covers"
 
 
 def source(data):
+    if data.get("local_file"):
+        audio=Path(data["local_file"])
+        if not audio.is_absolute() or audio.is_symlink() or not audio.is_file():
+            return None,None
+        for path in (audio.with_suffix(".jpg"),audio.with_suffix(".png"),audio.parent/"cover.jpg",
+                     audio.parent/"cover.png",audio.parent/"folder.jpg",audio.parent/"Folder.jpg",audio):
+            if path.is_file() and not path.is_symlink():
+                tag="file:"+str(path)+":"+str(path.stat().st_mtime_ns)
+                return path,CACHE/(hashlib.sha256(os.fsencode(tag)).hexdigest()+".png")
+        return None,None
     artist = data.get("artist","").strip()
     album = (data.get("album","") or data.get("title","")).strip()
     if not artist or not album:
@@ -194,6 +204,17 @@ def build(state):
                     topic=hint.read_text().strip()
                     hint.unlink(missing_ok=True)
                 data=download(*src,track.get("title",""),topic)
+        elif track.get("local_file")==str(src):
+            # Decode only a single embedded cover, never the audio stream.
+            fd=subprocess.run(["ffmpeg","-v","error","-nostdin","-protocol_whitelist","file",
+                    "-threads","1","-max_pixels","16777216","-i",str(src),"-map","0:v:0",
+                    "-frames:v","1","-vf","scale=400:400:force_original_aspect_ratio=decrease",
+                    "-threads","1","-c:v","png","-f","image2pipe","pipe:1"],
+                    stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5)
+            if fd.returncode or not fd.stdout:
+                miss.touch()
+                return
+            data=fd.stdout
         else:
             with src.open("rb") as f:
                 data=f.read(8_000_001)
@@ -234,7 +255,7 @@ class Loader:
         self.picture=None
 
     def poll(self,data,now):
-        track=(data.get("artist"),data.get("album"),data.get("title"))
+        track=(data.get("artist"),data.get("album"),data.get("title"),data.get("local_file"))
         if self.track==track and now<self.next:
             return self.picture
         self.track=track

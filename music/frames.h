@@ -11,6 +11,7 @@ struct frames {
     int magic, width, height;
     atomic_int busy[FRAME_COUNT], latest, online;
     atomic_uint presented;
+    atomic_int notifies;
 };
 _Static_assert(sizeof(struct frames) <= FRAME_START, "frame header too large");
 
@@ -39,6 +40,7 @@ static struct frames *frames_create(int fd, int w, int h) {
     for (int i=0;i<FRAME_COUNT;i++) atomic_init(&q->busy[i],0);
     atomic_init(&q->latest,-1);
     atomic_init(&q->presented,0);
+    atomic_init(&q->notifies,0);
     atomic_init(&q->online,1);
     return q;
 }

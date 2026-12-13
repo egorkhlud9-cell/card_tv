@@ -87,6 +87,55 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(proc.returncode==0,ok,proc.stdout)
         return proc.stdout
 
+    def player_systemctl(self,fail=False):
+        cmd=self.cli.parent/"systemctl"
+        cmd.write_text("""#!/bin/bash
+echo "systemctl $@" >> "$HOME/calls"
+case "$*" in
+    "--user is-active --quiet zero-music.service"|"--user daemon-reload") exit 0 ;;
+    "--user restart zero-music.service")
+        if [[ "$FAIL" == 1 && -e "$HOME/.local/share/zero-music/upgrade.py" ]]; then exit 77; fi
+        exit 0 ;;
+    *) exit 88 ;;
+esac
+""")
+        self.env["FAIL"]=str(int(fail))
+
+    def test_player_installs_priority_and_rollback(self):
+        self.player_systemctl()
+        (self.cfg/"classic").touch()
+        (self.cfg/"quality").write_text("fps")
+        program=self.cfg.parent/"systemd/user/zero-music.service.d"/upgrade.PRIORITY
+        self.command("bash","upgrade.sh","--player")
+        self.assertIn("CPUWeight=400",program.read_text())
+        self.assertIn("IOWeight=200",program.read_text())
+        self.assertEqual((self.cfg/"quality").read_text(),"quality")
+        self.assertEqual((self.run/"output").read_text(),"auto")
+        self.assertTrue((self.cfg/"focus").is_file())
+        self.assertFalse((self.cfg/"classic").exists())
+        self.assertTrue((self.calls.parent/"Music").is_dir())
+        for module in ("tags","pocket"):
+            self.assertTrue((self.app/(module+".py")).is_file())
+        self.assertIn("уже установлена",self.command("bash","upgrade.sh","--player"))
+        self.assertEqual(self.calls.read_text().count("restart zero-music.service"),1)
+        self.command(self.cli,"rollback")
+        self.assertFalse(program.exists())
+        self.assertEqual(self.calls.read_text().count("restart zero-music.service"),2)
+        self.assertTrue((self.cfg/"classic").exists())
+        self.assertFalse((self.cfg/"focus").exists())
+        self.assertEqual((self.run/"output").read_text(),"hdmi")
+        self.assertEqual((self.cfg/"quality").read_text(),"fps")
+        self.assertIn("previous version",self.old.read_text())
+        self.assertNotRegex(self.calls.read_text(),r"sudo|restart (pipewire|blue)|set-| stop |disable|volume|mute|paplay")
+
+    def test_player_undo_failed_restart(self):
+        self.player_systemctl(fail=True)
+        self.command("bash","upgrade.sh","--player",ok=False)
+        self.assertIn("previous version",self.old.read_text())
+        self.assertFalse((self.cfg.parent/"systemd/user/zero-music.service.d"/upgrade.PRIORITY).exists())
+        self.assertEqual(self.calls.read_text().count("restart zero-music.service"),2)
+        self.assertEqual((self.run/"scene").read_text(),"nature")
+
     def test_upgrade_twice_and_revert(self):
         self.command("bash","upgrade.sh")
         self.assertEqual(self.old.read_bytes(),(SOURCE/"receiver.py").read_bytes())

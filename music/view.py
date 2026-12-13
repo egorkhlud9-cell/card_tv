@@ -455,6 +455,87 @@ def dust(c,t):
         line(c,[(x,y),(x+3+13*u,y-.5)],1.4)
 
 
+def headphones(c,x,y,k,color):
+    c.save()
+    c.translate(x,y)
+    c.scale(k,k)
+    ink(c,color)
+    c.arc(0,0,10,math.pi,math.tau)
+    c.set_line_width(2)
+    c.stroke()
+    for x0 in (-11,6):
+        rounded(c,x0,-1,5,10,2)
+        c.fill()
+    c.restore()
+
+
+def folder_icon(c,x,y,color):
+    c.save()
+    c.translate(x,y)
+    ink(c,color)
+    line(c,[(-13,10),(-13,-10),(-4,-10),(0,-6),(13,-6),(13,10),(-13,10)],2)
+    line(c,[(-13,-3),(12,-3)],2)
+    c.restore()
+
+
+def menu(c,d,p):
+    accent="86F7CE"
+    gradient(c,0,170,[(0,"11262F"),(1,"080D19")])
+    c.paint()
+    glow(c,40,-12,187,"0F755F",.47)
+    glow(c,293,151,134,"423074",.46)
+    headphones(c,19,17,.67,accent)
+    listing=p["page"]=="list"
+    label(c,"Моя музыка" if listing else "Источник",36,22,14,WHITE,185,True)
+    if listing:
+        n=p["count"]
+        label(c,f"{p['index']+1} / {n}" if n else "0",307,21,11,SOFT,80,False,"right")
+        if not n:
+            folder_icon(c,160,63,accent)
+            label(c,"Ищу музыку…" if p.get("scanning") else "Папка пуста",160,96,16,WHITE,285,True,"center")
+            if not p.get("scanning"):
+                label(c,"Добавь треки в ~/Music",160,117,12,SOFT,285,False,"center")
+        for idx,title in enumerate(p["rows"]):
+            y=34+idx*34
+            sel=idx+p["offset"]==p["index"]
+            color="062722" if sel else WHITE
+            if sel:
+                ink(c,accent)
+                rounded(c,9,y,302,31,9)
+                c.fill()
+            label(c,str(idx+p["offset"]+1).zfill(2),18,y+20,10,"1C564D" if sel else MUTED,31,True)
+            label(c,title,51,y+21,13,color,247,sel,minimum=12)
+        notice=p.get("notice")
+        hint="W/S  Выбор    Enter  Играть    M  Меню" if n else "Enter  Обновить     M  Меню"
+        label(c,notice or hint,160,157,11,"FFB9AD" if notice else SOFT,300,False,"center",10)
+    else:
+        label(c,d.get("clock") or time.strftime("%H:%M"),308,22,13,WHITE,78,True,"right")
+        for i,name in enumerate(("Bluetooth","Файлы")):
+            x=11+i*153
+            active=i==p["selected"]
+            face="093029" if active else WHITE
+            ink(c,accent if active else "2A2F46",1 if active else .85)
+            rounded(c,x,38,144,90,14)
+            c.fill()
+            if i==0:
+                bluetooth(c,x+72,67,1.04,face)
+            else:
+                folder_icon(c,x+72,67,face)
+            label(c,name,x+72,108,15,face,137,True,"center")
+        label(c,"A/D  Выбор      Enter  Открыть",160,155,11.5,SOFT,295,False,"center")
+
+
+def pocket_key(data,event,state):
+    p=data.get("pocket")
+    if not p or not event:
+        return False
+    if p["page"]=="bt" and event==1:
+        return False
+    from pocket import dispatch
+    dispatch(state.parent,event)
+    return True
+
+
 class Scene:
     def __init__(self,data,w,h):
         self.small=w<=540 or h<300
@@ -472,7 +553,14 @@ class Scene:
         seed=int.from_bytes(hashlib.sha256(key.encode()).digest()[:4])
         title=data.get("title") or "Bluetooth"
         artist=data.get("artist") or data.get("phone") or ""
+        p=data.get("pocket") if self.small else None
+        self.menu=bool(p and p["page"] in ("sources","list"))
         self.landscape=not self.small and data.get("scene")=="nature"
+        if self.menu:
+            menu(c,data,p)
+            self.regions=[(0,0,320,170)]
+            self.dirty=[(0,0,w,h)]
+            return
         if self.landscape:
             self.accent="88E7D7"
             art=picture(Path(__file__).with_name("coast.png"))
@@ -499,9 +587,27 @@ class Scene:
             ambient(c,art,palette,width,height)
             output=data.get("output") or "Bluetooth"
             if self.small:
-                brand(c,14,16,.51,self.accent)
+                if p:
+                    headphones(c,18,16,.64,self.accent)
+                    name="Файлы" if p["page"]=="now" else "Bluetooth"
+                    label(c,name,34,21,12,WHITE,112,True)
+                    label(c,"M  Меню",157,21,10,SOFT,80)
+                    if p["page"]=="bt" and not p["connected"]:
+                        title="Жду телефон"
+                        artist="Подключи Bluetooth"
+                else:
+                    brand(c,14,16,.51,self.accent)
                 label(c,data.get("clock") or time.strftime("%H:%M"),308,21,13,WHITE,58,True,"right")
-                bluetooth(c,242,16,.47,self.accent)
+                if not p or p["page"]=="bt":
+                    bluetooth(c,242,16,.47,self.accent)
+                elif data.get("playing"):
+                    ink(c,self.accent)
+                    for i,ht in enumerate((5,11,8)):
+                        line(c,[(237+4*i,16-ht/2),(237+4*i,16+ht/2)],2)
+                else:
+                    ink(c,self.accent)
+                    for xpos in (238,243):
+                        rect(c,xpos,11,3,10)
                 sleeve(c,12,35,122,palette,seed,art)
                 label(c,title,147,62,20,WHITE,162,True,minimum=14)
                 label(c,artist,148,83,13,SOFT,161,minimum=11)
@@ -573,6 +679,9 @@ class Scene:
                 c.rectangle(x0,y0,tile.get_width(),tile.get_height())
                 c.fill()
         self.transform(c)
+        if self.menu:
+            c.restore()
+            return
         playing=bool(data.get("playing"))
         t=now if playing else 0
         x,y,width,thickness,size=self.track
@@ -625,7 +734,7 @@ class Scene:
             label(c,elapsed(pos),x,y+size*1.85,size,"E8E6EC")
             label(c,elapsed(duration),x+width,y+size*1.85,size,"B9B5C1",align="right")
         else:
-            label(c,"Bluetooth Audio",x,y+size*1.85,size,SOFT)
+            label(c,"Локальный файл" if data.get("local_file") else "Bluetooth Audio",x,y+size*1.85,size,SOFT)
         c.restore()
 
 
@@ -640,7 +749,7 @@ def peaks(path,now):
 
 def state_key(data):
     return tuple(data.get(k) for k in ("title","artist","album","phone","output","playing",
-                                       "control","codec","rate","cover","scene","weather","clock"))
+                                       "control","codec","rate","cover","scene","weather","clock","pocket","local_file"))
 
 
 def action(data,which):
@@ -690,22 +799,26 @@ def native(statefile,tv):
     quiet=False
     flag=config/"quiet"
     while True:
-        # Poll shared slots only for active video. Wayland also wakes on release.
-        delay=6 if panel and panel.live and data["playing"] else 250
+        # poll() wakes on Wayland or the decoder's one-byte frame signal.
+        delay=100 if panel and panel.live else 250
         event=lib.zm_wait(max(0,min(delay,math.ceil((next_frame-time.monotonic())*1000))))
         if event<0:
             return 0 if event==-1 else 3
-        if data and event==1:
-            action(data,"Pause" if data["playing"] else "Play")
+        if data and event>0:
+            if pocket_key(data,event,statefile):
+                next_frame=next_check=0
+            elif event==1:
+                action(data,"Pause" if data["playing"] else "Play")
         now=time.monotonic()
         if panel and panel.live and now<next_check:
             panel.pump(now)
             continue
         if now<next_frame:
             continue
-        next_frame=now+(interval if data and data["playing"] and w>540 else .2)
+        tiny=bool(data and data.get("pocket"))
+        next_frame=now+(.08 if tiny else interval if data and data["playing"] and w>540 else .2)
         if now>=next_check:
-            next_check=now+.15
+            next_check=now+(.08 if tiny else .15)
             stamp=statefile.stat().st_mtime_ns
             if stamp!=last_stamp:
                 data=json.loads(statefile.read_text())
@@ -728,7 +841,8 @@ def native(statefile,tv):
                         worker.poll()
                 next_frame=next_check
                 continue
-            data["cover"]=loader.poll(data,now) if data.get("scene")!="nature" else None
+            visible_art=(data.get("pocket") or {}).get("page") not in ("sources","list")
+            data["cover"]=loader.poll(data,now) if visible_art and data.get("scene")!="nature" else None
             if tv:
                 status.update(data,now)
             quiet=flag.exists()
@@ -755,8 +869,10 @@ def native(statefile,tv):
         if data.get("buffered") and data["playing"] and not quiet and not scene.landscape:
             levels=peaks(statefile.parent/"level",now)
         tick=int(now) if data["playing"] and data["duration"] else 0
-        signature=(levels,tick,quiet,data["anchor"],data.get("movie"),data.get("detail"),
+        signature=(levels,tick,quiet,data.get("anchor",0),data.get("movie"),data.get("detail"),
                    now if data["playing"] and not levels else int(now*8) if data["playing"] and not scene.small else 0)
+        if scene.menu:
+            signature=("menu",generation)
         if signature==last_paint:
             continue
         index=lib.zm_free()
@@ -828,14 +944,15 @@ def show(statefile, tv):
     def tick():
         nonlocal data, scene, changed, tick_count, retry
         tick_count += 1
-        if tick_count % 3 == 0:
+        if tick_count % 3 == 0 or data.get("pocket"):
             try:
                 stamp = statefile.stat().st_mtime_ns
                 new = json.loads(statefile.read_text()) if stamp!=changed else data.copy()
                 if tv:
                     from film import handoff
                     handoff(statefile,new,None)
-                new["cover"]=loader.poll(new,time.monotonic())
+                visible_art=(new.get("pocket") or {}).get("page") not in ("sources","list")
+                new["cover"]=loader.poll(new,time.monotonic()) if visible_art and new.get("scene")!="nature" else None
                 if tv:
                     status.update(new,time.monotonic())
                 if new!=data:
@@ -864,6 +981,10 @@ def show(statefile, tv):
 
     def key(_, event):
         name = Gdk.keyval_name(event.keyval)
+        code={"a":2,"left":2,"d":3,"right":3,"w":4,"up":4,"s":5,"down":5,
+              "m":6,"l":9,"b":10,"return":1,"space":1}.get((name or "").lower())
+        if pocket_key(data,code,statefile):
+            return True
         if name in ("Escape", "q", "Q", "BackSpace"):
             Gtk.main_quit()
         elif name in ("space", "Return", "AudioPlay", "AudioPause"):
@@ -885,12 +1006,17 @@ def show(statefile, tv):
         return False
 
     area.connect("draw", draw)
+    def blank(widget):
+        cursor=Gdk.Cursor.new_for_display(widget.get_display(),Gdk.CursorType.BLANK_CURSOR)
+        widget.get_window().set_cursor(cursor)
+    window.connect("realize",blank)
+    area.connect("realize",blank)
     window.connect("key-press-event", key)
     window.connect("destroy", Gtk.main_quit)
     window.get_screen().connect("monitors-changed", fullscreen)
     fullscreen()
     window.show_all()
-    GLib.timeout_add(340, tick)
+    GLib.timeout_add(340 if tv else 115, tick)
     Gtk.main()
     return int(retry)
 
@@ -898,7 +1024,7 @@ def show(statefile, tv):
 if __name__ == "__main__":
     path,tv=Path(sys.argv[1]),sys.argv[2]=="tv"
     if not os.environ.get("ZERO_UI_NICED"):
-        os.nice(10)
+        os.nice(4)
         os.environ["ZERO_UI_NICED"]="1"
     if not os.environ.get("ZERO_USE_GTK") and Path(__file__).with_name("screen.so").exists():
         try:

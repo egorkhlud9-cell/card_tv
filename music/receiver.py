@@ -19,6 +19,8 @@ import bridge
 import focus
 import cinema
 import blue
+import pocket
+import tags
 from route import Audio, RUNTIME, displays, hdmi_connected, listing, pick_display, run
 
 HERE = Path(__file__).resolve().parent
@@ -248,6 +250,9 @@ def serve():
         signal.signal(sig, stop)
     screen, audio, player = Display(), Audio(), bridge.Player()
     movie=cinema.Movie(STATE)
+    mobile=pocket.Pocket(STATE.parent)
+    inserted=False
+    retry_bus=0
     guard=VideoGuard()
     gesture=cinema.Gesture()
     background=focus.Focus()
@@ -264,11 +269,45 @@ def serve():
     try:
         while running:
             try:
-                if bus is None or bus.is_closed():
-                    bus = blue.system_bus()
-                    watch = Watch(bus, buffered)
-                clock = time.monotonic()
-                now, pcm = watch.snapshot(bus, clock)
+                clock=time.monotonic()
+                plugged=hdmi_connected()
+                requested=mobile.detect(plugged,clock,AUDIO_ONLY.exists() or
+                                         (bridge.CONFIG/"pocket-off").exists())
+                if (requested and not inserted) or REOPEN.exists():
+                    HIDDEN.unlink(missing_ok=True)
+                inserted=requested
+                closing=mobile.active and not requested and not plugged and not mobile.forced
+                if mobile.active and (not requested or HIDDEN.exists()):
+                    mobile.close()
+                if not mobile.active and requested and not HIDDEN.exists():
+                    mobile.open()
+                now=pcm=None
+                if clock>=retry_bus:
+                    try:
+                        if bus is None or bus.is_closed():
+                            bus=blue.system_bus()
+                            watch=Watch(bus,buffered)
+                        now,pcm=watch.snapshot(bus,clock)
+                    except ERRORS as exc:
+                        if not mobile.active:
+                            raise
+                        retry_bus=clock+3
+                        print("Portable · Bluetooth unavailable",type(exc).__name__,flush=True)
+                if now and not (bridge.CONFIG/"raw-tags").exists():
+                    now=tags.correct(now)
+                phone=now
+                def pause_phone():
+                    if phone and phone.get("control") and bus:
+                        try:
+                            blue.command(bus,phone["control"],"Pause")
+                        except ERRORS as exc:
+                            print("Portable · pause",type(exc).__name__,flush=True)
+                if closing and phone and phone.get("playing") and mobile.jack.value is False:
+                    pause_phone()
+                if mobile.active:
+                    now=mobile.update(phone,audio.sink,pause_phone)
+                    if now.get("local_file"):
+                        pcm=None
                 if not now:
                     background.sync(False)
                     if live:
@@ -283,21 +322,20 @@ def serve():
                         old = last_check = None
                         live = False
                         next_display = next_audio = 0
-                    time.sleep(.8)
+                    time.sleep(.55)
                     continue
                 live = True
                 mode = read(MODE, "auto")
-                plugged = hdmi_connected()
                 force = REOPEN.exists()
                 if force:
                     REOPEN.unlink(missing_ok=True)
-                check = (mode, plugged, now["device"], now["active"], now["playing"])
+                check = (mode, plugged, now["device"], now["active"], now["playing"],mobile.active)
                 changed = check != last_check
-                display_change = not last_check or check[:2] != last_check[:2]
+                display_change = not last_check or check[:2] != last_check[:2] or check[-1]!=last_check[-1]
                 if display_change or force or clock >= next_display:
                     options = displays()
                     next_display = clock + (2 if display_change or not options else 20)
-                tv = television(mode, plugged, options)
+                tv = False if mobile.active else television(mode, plugged, options)
                 if old and old["tv"] != tv:
                     changed = True
                 if changed or clock >= next_audio:
@@ -313,7 +351,7 @@ def serve():
                 ready = player.sync(bus, pcm, audio.sink) if buffered else False
                 now.update(output=audio.output, tv=tv, buffered=ready,
                            codec=pcm["codec"] if pcm else "", rate=pcm["rate"] if pcm else 0)
-                if buffered and not ready and now["playing"] and last_error != "no PCM":
+                if buffered and not ready and not now.get("local_file") and now["playing"] and last_error != "no PCM":
                     print("Waiting for BlueALSA music stream. Check zero-music doctor.", flush=True)
                     last_error = "no PCM"
                 if ready and last_error == "no PCM":
@@ -336,7 +374,7 @@ def serve():
                     now["scene"]="cover"
                 if movie.key and (scene!="video" or not visible or movie.key!=cinema.track(now)):
                     movie.stop()
-                now["movie"]=movie.status if scene=="video" else ""
+                now["movie"]=movie.status if tv and scene=="video" else ""
                 if now != old or not STATE.exists():
                     write(STATE, json.dumps(now, ensure_ascii=False))
                 old = now
@@ -365,7 +403,11 @@ def serve():
                         movie.stop()
                 background.sync(tv and plugged and now["playing"] and now["active"]
                                 and audio.output=="HDMI" and screen.proc is not None)
-                time.sleep(.30)
+                if mobile.active:
+                    import select
+                    select.select([mobile.keys],[],[],.115)
+                else:
+                    time.sleep(.30)
             except ERRORS as exc:
                 background.sync(False)
                 if last_error != str(exc):
@@ -373,6 +415,7 @@ def serve():
                     last_error = str(exc)
                 time.sleep(2)
     finally:
+        mobile.close()
         movie.stop()
         background.sync(False)
         player.stop()
@@ -391,6 +434,9 @@ def status():
     scene=now.get("scene",mode)
     if not now:
         detail="жду телефон"
+    elif now.get("pocket"):
+        detail="портативный · "+{"sources":"источник","list":"файлы","now":"локальная музыка",
+                "bt":"Bluetooth"}.get(now["pocket"].get("page"),"меню")
     elif not now.get("playing"):
         detail="пауза"
     elif not now.get("tv"):
@@ -405,7 +451,9 @@ def status():
             detail="отдельный mpv"
     else:
         detail=scene
-    print("Режим",mode,"·",detail)
+    print("Режим","LCD" if now.get("pocket") else mode,"·",detail)
+    if now.get("repaired"):
+        print("Теги исправлены по названию")
     ready=read(BASE/"display-ready").split()
     if now and len(ready)==2 and ready[0].isdigit() and Path("/proc",ready[0]).exists():
         line="Экран "+ready[1]
@@ -493,13 +541,53 @@ def main():
         "video","cover","nature","gestures-on","gestures-off","focus-on","focus-off","serve", "pair", "doctor", "auto", "local", "hdmi", "show", "hide", "audio-only", "lite", "full",
         "play", "pause", "previous", "next", "check-sink", "covers-on", "covers-off",
         "smooth", "standard", "buffered", "pipewire", "restore", "quiet", "visual",
-        "status","watch","classic","modern","rollback"])
+        "status","watch","classic","modern","rollback","pocket","pocket-off","pocket-auto",
+        "jack","tags-raw","tags-auto","quality","balanced","fps","memory"])
     action = parser.parse_args().action
     BASE.mkdir(mode=0o700, exist_ok=True)
     if action == "serve":
         serve()
     elif action == "status":
         status()
+    elif action=="jack":
+        detector=pocket.Jack()
+        value=detector.poll(time.monotonic())
+        print(detector.method,"·",{None:"неизвестно",True:"подключены",False:"отключены"}[value],
+              "· HDMI", "подключён" if hdmi_connected() else "отключён")
+    elif action in ("pocket","pocket-off","pocket-auto"):
+        flag=bridge.CONFIG/"pocket-off"
+        flag.parent.mkdir(parents=True,exist_ok=True)
+        manual=BASE/"pocket.manual"
+        manual.unlink(missing_ok=True)
+        if action=="pocket-off":
+            flag.touch()
+        else:
+            flag.unlink(missing_ok=True)
+            if action=="pocket":
+                if hdmi_connected():
+                    raise RuntimeError("Сначала отключи HDMI.")
+                if pocket.Jack().poll(time.monotonic()) is False:
+                    raise RuntimeError("Подключи наушники.")
+                manual.touch()
+                AUDIO_ONLY.unlink(missing_ok=True)
+                REOPEN.touch()
+        print(action)
+    elif action in ("tags-raw","tags-auto"):
+        flag=bridge.CONFIG/"raw-tags"
+        flag.parent.mkdir(parents=True,exist_ok=True)
+        if action=="tags-raw":
+            flag.touch()
+        else:
+            flag.unlink(missing_ok=True)
+        print(action)
+    elif action=="memory":
+        import playcheck
+        playcheck.resources(BASE)
+    elif action in ("quality","balanced","fps"):
+        bridge.CONFIG.mkdir(parents=True,exist_ok=True)
+        write(bridge.CONFIG/"quality",action)
+        (BASE/"video-economy").unlink(missing_ok=True)
+        print("Следующий клип ·",action)
     elif action == "rollback":
         return subprocess.call([sys.executable,"-B",str(HERE/"upgrade.py"),"--rollback"])
     elif action=="watch":

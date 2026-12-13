@@ -20,6 +20,7 @@ extern int zm_feed_free(void);
 extern int zm_feed_online(void);
 extern void *zm_feed_pixels(int);
 extern void zm_feed_publish(int);
+extern void zm_feed_notifications(const char *);
 extern unsigned zm_feed_count(void);
 extern void zm_feed_wake(void *);
 extern void zm_feed_wait(int);
@@ -53,6 +54,7 @@ static int connect_pool(const char *path,int *dims) {
         if (fd>=0) close(fd);
         return -1;
     }
+    zm_feed_notifications(path);
     return fd;
 }
 

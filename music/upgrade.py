@@ -1,4 +1,4 @@
-"""Stage, check and switch the display without stopping the Bluetooth receiver."""
+"""Switch the display live, or activate the complete player with --player."""
 import fcntl
 import json
 import os
@@ -17,7 +17,7 @@ CFG = HOME/".config/zero-music"
 BIN = HOME/".local/bin"
 RUN = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))/"zero-music"
 VIDEO = APP.parent/"zero-music-video/bin/python"
-MODULES = "blue bridge cinema covers film focus playcheck receiver route video-link view weather".split()
+MODULES = "blue bridge cinema covers film focus playcheck pocket tags receiver route video-link view weather".split()
 FLAGS = "lite native-film online-covers gestures weather".split()
 FILES = {
     "app": (APP, [name+".py" for name in MODULES]+["screen.so","zero-pcm","zero-film","upgrade.py","coast.png","dusk.png"]),
@@ -27,6 +27,25 @@ FILES = {
 }
 LAST = APP/"last-display-backup"
 READY = RUN/"display-ready"
+
+
+UNIT=HOME/".config/systemd/user/zero-music.service.d"
+PRIORITY="80-zero-music-player.conf"
+
+
+def full_install():
+    # Keep display-only upgrades independent of active receiver settings.
+    FILES["unit"]=(UNIT,[PRIORITY])
+    FILES["config"]=(CFG,FLAGS+["audio-only","scene","classic","focus","quality","pocket-off","raw-tags"])
+    FILES["runtime"]=(RUN,["scene","hidden","show","output"])
+
+
+def activate():
+    if "unit" in FILES:
+        subprocess.run(["systemctl","--user","daemon-reload"],check=True,timeout=15)
+        subprocess.run(["systemctl","--user","restart","zero-music.service"],check=True,timeout=35)
+        time.sleep(.8)
+    active()
 
 
 def active():
@@ -50,9 +69,10 @@ def dependencies():
             stderr=subprocess.DEVNULL,timeout=20).returncode:
         subprocess.run(["sudo","apt-get","install","-y","--no-install-recommends",
                         "--no-upgrade","--no-remove","libmpv2"],check=True)
-    if not shutil.which("mpv"):
+    missing=[name for name in (("mpv","ffmpeg") if "unit" in FILES else ("mpv",)) if not shutil.which(name)]
+    if missing:
         subprocess.run(["sudo","apt-get","install","-y","--no-install-recommends",
-                        "--no-upgrade","--no-remove","mpv"],check=True)
+                        "--no-upgrade","--no-remove",*missing],check=True)
     if not VIDEO.is_file() or subprocess.run([VIDEO,"-B","-c","import yt_dlp"],
             stderr=subprocess.DEVNULL,timeout=30).returncode:
         subprocess.run(["bash",SRC/"video-install.sh"],check=True)
@@ -77,9 +97,16 @@ def prepare(stage):
     for key in ("config","runtime"):
         (stage/key/"scene").write_text("video")
     (stage/"runtime/show").touch()
+    if "unit" in FILES:
+        (stage/"config/focus").touch()
+        (stage/"config/quality").write_text("quality")
+        (stage/"runtime/output").write_text("auto")
+        (stage/"unit"/PRIORITY).write_text("[Service]\nCPUWeight=400\nIOWeight=200\n")
+        if not (HOME/"Music").exists():
+            (HOME/"Music").mkdir(mode=0o700,exist_ok=True)
     subprocess.run([sys.executable,"-B","-c",
         "import ctypes,receiver,view,film,weather,covers,cinema,playcheck;"
-        "s=ctypes.CDLL('./screen.so'); s.zm_decode; s.zm_feed_events; s.zm_video_show; s.zm_video_open;"
+        "s=ctypes.CDLL('./screen.so'); s.zm_video_signal; s.zm_video_limit; s.zm_decode; s.zm_feed_events; s.zm_video_show; s.zm_video_open;"
         "ctypes.CDLL('libmpv.so.2').mpv_render_context_render;"
         "assert view.picture('coast.png') and view.picture('dusk.png')"],cwd=folder,check=True,timeout=25)
     subprocess.run([VIDEO,"-B","-c","import cinema,film"],cwd=folder,check=True,timeout=20)
@@ -151,6 +178,7 @@ def hide():
 
 def apply(tree):
     for group,(directory,names) in FILES.items():
+        directory.mkdir(mode=0o700,parents=True,exist_ok=True)
         for name in names:
             replace(tree/group/name,directory/name)
     if not (RUN/"hidden").exists() and not (CFG/"audio-only").exists():
@@ -180,7 +208,7 @@ def switch(tree,rollback=False):
     try:
         hide()
         apply(tree)
-        active()
+        activate()
         if not rollback:
             verify()
             tmp=LAST.with_suffix(".tmp")
@@ -191,16 +219,18 @@ def switch(tree,rollback=False):
             hide()
         finally:
             apply(saved)
+            if "unit" in FILES:
+                activate()
         print("Возвращена копия",saved,file=sys.stderr)
         raise
-    print("Вернул прежний экран." if rollback else "Обновление готово. Копия — "+str(saved))
+    print("Вернул прежнюю версию." if rollback else "Обновление готово. Копия — "+str(saved))
 
 
 def main():
     os.umask(0o077)
     os.nice(5)
-    if sys.argv[1:] not in ([],["--rollback"],["--retry"]):
-        raise RuntimeError("Допустимы --rollback или --retry")
+    if sys.argv[1:] not in ([],["--rollback"],["--retry"],["--player"]):
+        raise RuntimeError("Допустимы --player, --rollback или --retry")
     preflight()
     RUN.mkdir(mode=0o700,parents=True,exist_ok=True)
     CFG.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -212,9 +242,13 @@ def main():
             if (not name.startswith("previous-display.") or "/" in name or backup.is_symlink()
                     or not (backup/"complete").is_file()):
                 raise RuntimeError("Не нашёл целую копию экрана для возврата.")
+            if (backup/"unit").is_dir():
+                full_install()
             switch(backup,True)
             LAST.unlink(missing_ok=True)
             return
+        if "--player" in sys.argv:
+            full_install()
         with tempfile.TemporaryDirectory(dir=APP,prefix=".stage-") as temp:
             tree=Path(temp)
             prepare(tree)

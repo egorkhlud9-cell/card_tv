@@ -33,6 +33,8 @@ def memory(base,processes=Path("/proc")):
                 continue
             args=(folder/"cmdline").read_bytes().split(b"\0")
             kind=next((labels[a] for a in args if a in labels),None)
+            if not kind and b"--title=ZERO-Pocket" in args and Path(os.fsdecode(args[0])).name=="mpv":
+                kind="файлы"
             if not kind or (kind=="приёмник" and b"serve" not in args):
                 continue
             with (folder/"smaps_rollup").open() as rollup:
@@ -43,6 +45,51 @@ def memory(base,processes=Path("/proc")):
         except (OSError,ValueError,IndexError):
             continue
     return " · ".join(f"{k} {v/1024:.1f}" for k,v in sorted(values.items()))
+
+
+def output(*args):
+    try:
+        p=subprocess.run(args,capture_output=True,text=True,timeout=3)
+        return p.stdout.strip() if not p.returncode else ""
+    except (OSError,ValueError,subprocess.TimeoutExpired):
+        return ""
+
+
+def medium(device,sysblock=Path("/sys/class/block")):
+    slot=re.fullmatch(r"/dev/(mmcblk[0-9]+)(?:p[0-9]+)?",device)
+    if slot:
+        kind=read(sysblock/slot[1]/"device/type")
+        if kind=="SD":
+            return "SD · "+device
+        if kind=="MMC":
+            return "MMC · "+device
+    return device or "носитель не определён"
+
+
+def resources(base,proc=Path("/proc")):
+    fields=dict(re.findall(r"^(MemAvailable|MemTotal):\s+(\d+)",read(proc/"meminfo"),re.M))
+    if "MemTotal" in fields and "MemAvailable" in fields:
+        print(f"ОЗУ · доступно {int(fields['MemAvailable'])/1024:.0f} из {int(fields['MemTotal'])/1024:.0f} МиБ")
+    print("PSS, МиБ ·",memory(base,proc) or "нет данных")
+    rows=read(proc/"swaps").splitlines()[1:]
+    if not rows:
+        print("Подкачка · нет активных устройств")
+    for row in rows:
+        try:
+            path,kind,size,used,priority=row.split()
+            backend=""
+            if kind=="file":
+                path=path.replace(r"\040"," ")
+                device=output("findmnt","-no","SOURCE","-T",path)
+                backend=" · "+medium(device)
+            print(f"{path}{backend} · {int(used)/1024:.0f} из {int(size)/1024:.0f} МиБ · приоритет {int(priority)}")
+        except ValueError:
+            continue
+    weights=output("systemctl","--user","show","zero-music.service","-p","CPUWeight","-p","IOWeight")
+    print("Приоритет ·",weights.replace("\n"," · ") or "недоступно")
+    cfg=Path.home()/".config/zero-music"
+    print("Фон ·", "пауза на HDMI" if (cfg/"focus").exists() else "обычный",
+          "· видео",read(cfg/"quality") or "balanced")
 
 
 def details(base):
@@ -58,7 +105,9 @@ def details(base):
     stage=read(base/"video-stage")
     actual=d.get("scene")
     marker=read(base/"mpv-active").split()
-    if not d.get("playing"):
+    if d.get("pocket"):
+        label="портативный · "+("файл" if d.get("local_file") else "Bluetooth" if d["pocket"].get("page")=="bt" else "меню")
+    elif not d.get("playing"):
         label="пауза"
     elif not d.get("tv"):
         label="встроенный экран"

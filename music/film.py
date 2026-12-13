@@ -7,6 +7,7 @@ import ctypes as C
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -30,9 +31,23 @@ def pool_path(state, data):
     return state.parent/("frames-"+token)
 
 
+def output_path(state,data):
+    name=pool_path(state,data)
+    try:
+        token,height=(state.parent/"film-size").read_text().split()
+        if token==name.name[7:] and height in ("240","480"):
+            return name.with_name(name.name+"-"+height)
+    except (OSError,ValueError):
+        pass
+    return name
+
+
 class Panel:
     """UI side. Do not replace the artwork before a decoded frame is ready."""
     def __init__(self, screen, state):
+        self.limit=bind(screen,"zm_video_limit",None,I) if hasattr(screen,"zm_video_limit") else None
+        self.signal=bind(screen,"zm_video_signal",None,I) if hasattr(screen,"zm_video_signal") else None
+        self.wake=self.fd=None
         self.open = bind(screen, "zm_video_open", I, I)
         self.close = bind(screen, "zm_video_close", None)
         self.show = bind(screen, "zm_video_show", I)
@@ -42,21 +57,31 @@ class Panel:
         self.failed = None
         self.last = self.since = 0
         self.count = 0
-        for stale in state.parent.glob("frames-"+"?"*24):
-            if all(c in "0123456789abcdef" for c in stale.name[7:]):
+        for stale in state.parent.glob("frames-*"):
+            if re.fullmatch(r"frames-[a-f0-9]{24}(?:-240|-480)?(?:\.wake)?",stale.name):
                 stale.unlink(missing_ok=True)
         (state.parent/"display-fps").unlink(missing_ok=True)
+
+    def disconnect(self):
+        if self.fd is not None:
+            self.signal(-1)
+            os.close(self.fd)
+            self.fd=None
+        if self.wake:
+            self.wake.unlink(missing_ok=True)
+            self.wake=None
 
     def sync(self, data):
         key = None
         if data.get("scene") == "video" and data.get("movie") and LIVE.exists():
-            key = pool_path(self.state, data)
+            key=output_path(self.state,data)
         if key != self.failed:
             self.failed = None
         if self.path == key:
             return
         if self.path:
             self.close()
+            self.disconnect()
             self.path.unlink(missing_ok=True)
             self.path = None
             self.live = False
@@ -67,13 +92,25 @@ class Panel:
         try:
             with tempfile.NamedTemporaryFile(dir=key.parent, delete=False) as file:
                 tmp = Path(file.name)
+                if self.limit:
+                    self.limit(int(key.name.rsplit("-",1)[1]) if key.name.count("-")==2 else 360)
                 if self.open(file.fileno()) < 0:
                     raise RuntimeError("video pool")
+                if self.signal:
+                    wake=key.with_suffix(".wake")
+                    try:
+                        os.mkfifo(wake,0o600)
+                        self.wake=wake
+                        self.fd=os.open(wake,os.O_RDWR|os.O_NONBLOCK|os.O_NOFOLLOW)
+                        self.signal(self.fd)
+                    except OSError:
+                        self.disconnect()
                 tmp.replace(key)
             self.path = key
             self.count = 0
         except (OSError, RuntimeError) as exc:
             self.close()
+            self.disconnect()
             self.failed = key
             if tmp:
                 tmp.unlink(missing_ok=True)

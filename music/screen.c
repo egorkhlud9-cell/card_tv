@@ -13,6 +13,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include "frames.h"
 #include "xdg-shell-client-protocol.h"
 #include "viewporter-client-protocol.h"
 
@@ -79,10 +80,12 @@ static void key(void *d,struct wl_keyboard *k,uint32_t n,uint32_t ms,uint32_t co
         case KEY_ENTER: case KEY_SPACE: case KEY_PLAYPAUSE: case KEY_PLAY: case KEY_PAUSE: event=1; break;
         case KEY_A: case KEY_LEFT: case KEY_PREVIOUSSONG: event=2; break;
         case KEY_D: case KEY_RIGHT: case KEY_NEXTSONG: event=3; break;
-        case KEY_UP: case KEY_VOLUMEUP: case KEY_EQUAL: event=4; break;
-        case KEY_DOWN: case KEY_VOLUMEDOWN: case KEY_MINUS: event=5; break;
+        case KEY_W: case KEY_UP: case KEY_VOLUMEUP: case KEY_EQUAL: event=4; break;
+        case KEY_S: case KEY_DOWN: case KEY_VOLUMEDOWN: case KEY_MINUS: event=5; break;
         case KEY_M: case KEY_MUTE: event=6; break;
         case KEY_V: event=7; break;
+        case KEY_L: event=9; break;
+        case KEY_B: event=10; break;
     }
 }
 static void modifiers(void *d,struct wl_keyboard *k,uint32_t n,uint32_t a,uint32_t b,uint32_t c,uint32_t e) {}
@@ -90,6 +93,7 @@ static const struct wl_keyboard_listener key_listener={
     .keymap=keymap,.enter=enter,.leave=leave,.key=key,.modifiers=modifiers
 };
 static void pointer_enter(void *d,struct wl_pointer *p,uint32_t n,struct wl_surface *s,wl_fixed_t x,wl_fixed_t y) {
+    wl_pointer_set_cursor(p,n,NULL,0,0);
     px=wl_fixed_to_double(x); py=wl_fixed_to_double(y);
 }
 static void pointer_leave(void *d,struct wl_pointer *p,uint32_t n,struct wl_surface *s) {}
@@ -177,19 +181,35 @@ static int make_buffer(struct slot *s) {
     if (!s->buffer) return -1;
     return wl_buffer_add_listener(s->buffer,&b_listener,s);
 }
+static struct frames *reader;
+static int notify_fd=-1;
+static int max_video_height=360;
+void zm_video_limit(int height) {
+    max_video_height=(height==240 || height==480)?height:360;
+}
+void zm_video_signal(int fd) { notify_fd=fd; }
 int zm_wait(int timeout) {
     if (!display || wl_display_dispatch_pending(display)<0) return -2;
     if (closed) return closed;
-    struct pollfd f={.fd=wl_display_get_fd(display),.events=POLLIN};
+    struct pollfd f[2]={{.fd=wl_display_get_fd(display),.events=POLLIN},
+                        {.fd=notify_fd,.events=POLLIN}};
     if (wl_display_flush(display)<0) {
         if (errno!=EAGAIN) return -2;
-        f.events|=POLLOUT;
+        f[0].events|=POLLOUT;
     }
-    int ok=poll(&f,1,event?0:timeout);
+    /* Older decoders and filesystems without FIFOs use bounded polling. */
+    if (video_active && timeout>6 && (!reader || !atomic_load(&reader->notifies) || notify_fd<0))
+        timeout=6;
+    int ok=poll(f,2,event?0:timeout);
     if (ok<0 && errno!=EINTR) return -2;
     if (ok>0) {
-        if (f.revents&(POLLHUP|POLLERR|POLLNVAL)) return -2;
-        if ((f.revents&POLLIN) && wl_display_dispatch(display)<0) return -2;
+        if (f[0].revents&(POLLHUP|POLLERR|POLLNVAL)) return -2;
+        if (f[1].revents&POLLIN) {
+            unsigned char buf[128];
+            ssize_t n=read(notify_fd,buf,sizeof buf);
+            (void)n;
+        }
+        if ((f[0].revents&POLLIN) && wl_display_dispatch(display)<0) return -2;
     }
     int res=event;
     event=0;
@@ -258,8 +278,6 @@ void zm_present(int index,const int *areas,int n) {
     wl_display_flush(display);
 }
 
-#include "frames.h"
-
 /* Producer API. Loading this library in the decoder does not connect to
  * Wayland. The file descriptor is locked by the decoder for its lifetime. */
 static struct frames *writer;
@@ -274,13 +292,31 @@ void *zm_feed_pixels(int i) {
     return (char *)writer+FRAME_START+i*frame_bytes(writer->width,writer->height);
 }
 int zm_feed_free(void) { return frames_claim(writer); }
-void zm_feed_publish(int i) { frames_publish(writer,i); }
+static int publish_fd=-1;
+void zm_feed_notifications(const char *path) {
+    char name[PATH_MAX];
+    int n=snprintf(name,sizeof name,"%s.wake",path);
+    if (!writer || n<1 || n>=(int)sizeof name) return;
+    int fd=open(name,O_RDWR|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
+    if (fd<0) return;
+    struct stat st;
+    if (fstat(fd,&st) || !S_ISFIFO(st.st_mode) || st.st_uid!=getuid() || (st.st_mode&077)) {
+        close(fd);
+        return;
+    }
+    publish_fd=fd;
+    atomic_store(&writer->notifies,1);
+}
+void zm_feed_publish(int i) {
+    frames_publish(writer,i);
+    if (publish_fd>=0 && write(publish_fd,"f",1)<0 && errno!=EAGAIN)
+        atomic_store(&writer->notifies,0);
+}
 unsigned zm_feed_count(void) { return atomic_load(&writer->presented); }
 int zm_feed_online(void) { return atomic_load(&writer->online); }
 
 /* Consumer API. These buffers and the Cairo UI use the same wl_surface.
- * Resize through wp_viewporter, keeping video conversion at <= 640x360. */
-static struct frames *reader;
+ * Resize through wp_viewporter, limiting video conversion to the selected rendition. */
 static struct wl_buffer *video_buffers[FRAME_COUNT];
 static int video_indexes[FRAME_COUNT];
 static void video_free(void *data,struct wl_buffer *b) {
@@ -291,6 +327,7 @@ static const struct wl_buffer_listener video_listener={.release=video_free};
 
 void zm_video_close(void) {
     video_active=0;
+    notify_fd=-1;
     if (!reader) return;
     atomic_store(&reader->online,0);
     for (int i=0;i<FRAME_COUNT;i++) {
@@ -303,8 +340,12 @@ void zm_video_close(void) {
 
 int zm_video_open(int fd) {
     if (!surface || reader) return -1;
-    double k=porter ? fmin(1.0,fmin(640.0/sw,360.0/sh)) : 1;
+    double k=porter ? fmin(1.0,fmin(max_video_height*16.0/(9*sw),(double)max_video_height/sh)) : 1;
     int w=(int)lround(sw*k), h=(int)lround(sh*k);
+    if (porter) {
+        w=(w+1)&~1;
+        h=(h+1)&~1;
+    }
     /* Without viewporter the compositor needs a real full-size buffer. */
     if (!(reader=frames_create(fd,w,h))) return -1;
     struct wl_shm_pool *pool=wl_shm_create_pool(shm,fd,frames_length(w,h));

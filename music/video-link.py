@@ -23,7 +23,10 @@ def store_link(state,d,message):
     vid=message.get("vid","")
     if vid and (not re.fullmatch("[a-zA-Z0-9_-]{11}",vid) or (cinema.SKIP/vid).exists()):
         return False
-    tmp.write_text(json.dumps([url,agent,vid] if vid else [url,agent]))
+    height=message.get("height")
+    if not isinstance(height,int) or not 1<=height<=2160:
+        height=None
+    tmp.write_text(json.dumps([url,agent,vid,None,height] if vid else [url,agent]))
     tmp.replace(file)
     for old in sorted(file.parent.glob("stream3-*"),key=lambda x:x.stat().st_mtime,reverse=True)[8:]:
         old.unlink(missing_ok=True)
@@ -57,7 +60,7 @@ def device():
                     seq+=1
                     data=d
                     ignored=[p.name for p in cinema.SKIP.glob("*") if re.fullmatch("[a-zA-Z0-9_-]{11}",p.name)]
-                    print(json.dumps(dict(seq=seq,title=d["title"],artist=d["artist"],duration=d["duration"],ignored=ignored,preferred=cinema.preferred(d) or "")),flush=True)
+                    print(json.dumps(dict(seq=seq,preset=cinema.profile(state),title=d["title"],artist=d["artist"],duration=d["duration"],ignored=ignored,preferred=cinema.preferred(d) or "")),flush=True)
                     last=key
             elif d.get("scene")!="video":
                 last=None
@@ -93,7 +96,7 @@ def desktop(host):
                 print("Search failed",type(exc).__name__,flush=True)
                 continue
             record=json.loads(cinema.stream_file(root/"pc",d).read_text())
-            p.stdin.write(json.dumps(dict(seq=d["seq"],url=url,agent=agent,vid=record[2] if len(record)>2 else ""))+"\n")
+            p.stdin.write(json.dumps(dict(seq=d["seq"],height=record[4] if len(record)>4 else None,url=url,agent=agent,vid=record[2] if len(record)>2 else ""))+"\n")
             p.stdin.flush()
     finally:
         p.terminate()

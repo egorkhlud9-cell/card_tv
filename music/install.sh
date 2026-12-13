@@ -24,7 +24,7 @@ if [[ -e "$cli" || -L "$cli" ]] && [[ "$(readlink "$cli" || true)" != "$app/rece
     echo "Уже существует другая программа $cli. Файл оставлен без изменений." >&2
     exit 1
 fi
-deps=(gcc libc6-dev libpulse-dev libwayland-dev libwayland-bin wayland-protocols python3-pil
+deps=(mpv ffmpeg gcc libc6-dev libpulse-dev libwayland-dev libwayland-bin wayland-protocols python3-pil
       bluez pipewire-bin pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth pulseaudio-utils
       python3 python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0 fonts-dejavu-core wlr-randr)
 missing=()
@@ -64,7 +64,7 @@ if systemctl --user is-active --quiet zero-music.service; then
     systemctl --user stop zero-music.service
 fi
 install -m 0644 "$src"/{coast,dusk}.png "$app/"
-install -m 0644 "$src"/{blue,route,view,weather,film,bridge,covers,focus,cinema,playcheck,video-link,upgrade}.py "$app/"
+install -m 0644 "$src"/{blue,route,pocket,tags,view,weather,film,bridge,covers,focus,cinema,playcheck,video-link,upgrade}.py "$app/"
 install -m 0755 "$native"/{zero-pcm,screen.so,zero-film} "$src/engine.sh" "$app/"
 mkdir -p "$app/covers"
 install -m 0755 "$src/receiver.py" "$app/receiver.py"
