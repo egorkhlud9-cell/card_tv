@@ -47,7 +47,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_foreign("cairo")
 from gi.repository import Gio, Gtk
 sys.path.insert(0, sys.argv[1])
-import receiver, view, route, blue, bridge, covers
+import receiver, view, route, blue, bridge, covers, focus
 PY
 if ! systemctl is-enabled --quiet bluetooth.service || ! systemctl is-active --quiet bluetooth.service; then
     sudo systemctl enable --now bluetooth.service
@@ -63,7 +63,7 @@ install -d "$app" "$HOME/.local/bin" "$(dirname "$unit")"
 if systemctl --user is-active --quiet zero-music.service; then
     systemctl --user stop zero-music.service
 fi
-install -m 0644 "$src"/{blue,route,view,bridge,covers}.py "$app/"
+install -m 0644 "$src"/{blue,route,view,bridge,covers,focus}.py "$app/"
 install -m 0755 "$native"/{zero-pcm,screen.so} "$src/engine.sh" "$app/"
 mkdir -p "$app/covers"
 install -m 0755 "$src/receiver.py" "$app/receiver.py"

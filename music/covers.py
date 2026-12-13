@@ -27,10 +27,21 @@ def source(data):
                 return path, CACHE/(hashlib.sha256((stem+stamp).encode()).hexdigest()+".png")
     if not ONLINE.is_file():
         return None, None
-    return (artist,album), CACHE/(hashlib.sha256(("v3:"+stem.casefold()).encode()).hexdigest()+".png")
+    old=CACHE/(hashlib.sha256(("v3:"+stem.casefold()).encode()).hexdigest()+".png")
+    if old.is_file():
+        return (artist,album),old
+    key="v4:"+stem.casefold()+"|"+(data.get("title") or "").casefold()
+    return (artist,album), CACHE/(hashlib.sha256(key.encode()).hexdigest()+".png")
 
 
-def download(artist,album):
+def normalized(value):
+    import unicodedata
+    value=unicodedata.normalize("NFKC",value.casefold())
+    value=re.sub(r"\s*[-–—]?\s*(?:topic|[\[(](?:official|lyrics?|audio|visualizer|feat\.?|ft\.?)[^\])]*[\])])\s*$","",value)
+    return " ".join(re.findall(r"\w+",value))
+
+
+def download(artist,album,title=""):
     from urllib.request import build_opener, HTTPRedirectHandler, Request
     from urllib.parse import urlencode, urlsplit
     class Redirect(HTTPRedirectHandler):
@@ -43,7 +54,7 @@ def download(artist,album):
     opener=build_opener(Redirect())
     def fetch(url,limit):
         req=Request(url,headers={"User-Agent":"ZeroMusic/2.0 (https://github.com/egorkhlud9-cell/card_tv)"})
-        with opener.open(req,timeout=4) as resp:
+        with opener.open(req,timeout=2.8) as resp:
             body=resp.read(limit+1)
         if len(body)>limit:
             raise ValueError("Image too large")
@@ -56,41 +67,54 @@ def download(artist,album):
         doc=json.loads(fetch("https://musicbrainz.org/ws/2/release-group/?"+params,200000))
         for group in doc.get("release-groups",[]):
             gid=group["id"]
-            if group["title"].casefold()!=album.casefold() or not re.fullmatch(r"[a-f0-9-]{36}",gid):
+            if normalized(group["title"])!=normalized(album) or not re.fullmatch(r"[a-f0-9-]{36}",gid):
                 continue
-            if not any((c.get("name") or c.get("artist",{}).get("name","")).casefold()==artist.casefold()
+            if not any(normalized(c.get("name") or c.get("artist",{}).get("name",""))==normalized(artist)
                        for c in group.get("artist-credit",[])):
                 continue
             return fetch("https://coverartarchive.org/release-group/"+gid+"/front-500",1600000)
         raise ValueError("No matching album")
 
+    def song():
+        track=normalized(title or album)
+        who=normalized(artist)
+        if not track or not who:
+            raise ValueError("Missing metadata")
+        params=urlencode({"term":who+" "+track,"entity":"song","limit":10})
+        doc=json.loads(fetch("https://itunes.apple.com/search?"+params,200000))
+        best=None
+        for hit in doc.get("results",[]):
+            artist_name=hit.get("artistName","")
+            parts=re.split(r"\s*[,&;]\s*|\s+(?:feat\.?|ft\.?|x)\s+",artist_name,flags=re.I)
+            if who!=normalized(artist_name) and who not in map(normalized,parts):
+                continue
+            same_track=track==normalized(hit.get("trackName",""))
+            same_album=normalized(album)==normalized(hit.get("collectionName",""))
+            if not (same_track or same_album):
+                continue
+            url=hit.get("artworkUrl100","")
+            u=urlsplit(url)
+            if u.scheme=="https" and (u.hostname or "").endswith(".mzstatic.com"):
+                candidate=(2*same_track+same_album,url)
+                if not best or candidate[0]>best[0]:
+                    best=candidate
+        if not best:
+            raise ValueError("No matching song")
+        return fetch(best[1].replace("100x100bb","400x400bb"),700000)
     try:
-        return archive()
+        return song()
     except (OSError,ValueError,KeyError):
-        pass
-    # Some phones send the track title without an album.
-    params=urlencode({"term":artist+" "+album,"entity":"song","limit":8})
-    doc=json.loads(fetch("https://itunes.apple.com/search?"+params,160000))
-    for hit in doc.get("results",[]):
-        if artist.casefold()!=hit.get("artistName","").casefold():
-            continue
-        if album.casefold() not in [hit.get(k,"").casefold() for k in ("collectionName","trackName")]:
-            continue
-        url=hit.get("artworkUrl100","")
-        u=urlsplit(url)
-        if u.scheme=="https" and (u.hostname or "").endswith(".mzstatic.com"):
-            return fetch(url.replace("100x100bb","480x480bb"),900000)
-    raise ValueError("No matching artwork")
+        return archive()
 
 
 def build(state):
-    from PIL import Image,ImageOps
     from io import BytesIO
     import fcntl
     import signal
     signal.alarm(16)
     os.nice(7)
-    src,path=source(json.loads(Path(state).read_text()))
+    track=json.loads(Path(state).read_text())
+    src,path=source(track)
     if not path or path.exists():
         return
     CACHE.mkdir(parents=True,exist_ok=True)
@@ -99,23 +123,28 @@ def build(state):
         if isinstance(src,tuple):
             with (CACHE/"lookup.lock").open("a+") as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX)
-                dt=time.time()-os.fstat(lock.fileno()).st_mtime
+                dt=time.time()-os.fstat(lock.fileno()).st_mtime if lock.tell() else 2
                 if dt<1.1:
                     time.sleep(min(1.1,1.1-dt))
                 if not ONLINE.is_file():
                     return
-                os.utime(lock.fileno())
-                data=download(*src)
+                lock.seek(0)
+                lock.truncate()
+                lock.write("1")
+                lock.flush()
+                data=download(*src,track.get("title",""))
         else:
             with src.open("rb") as f:
-                data=f.read(4_000_001)
-            if len(data)>4_000_000:
+                data=f.read(8_000_001)
+            if len(data)>8_000_000:
                 raise ValueError("Oversized cover")
+        from PIL import Image,ImageOps
         with Image.open(BytesIO(data),formats=("JPEG","PNG")) as im:
-            if im.width*im.height>6_000_000:
+            if im.width*im.height>16_777_216:
                 raise ValueError("Oversized cover")
-            im.draft("RGB",(512,512))
-            art=ImageOps.fit(im.convert("RGB"),(480,480),method=Image.Resampling.BILINEAR)
+            im.draft("RGB",(400,400))
+            im.thumbnail((800,800),Image.Resampling.BILINEAR,reducing_gap=1.5)
+            art=ImageOps.fit(im.convert("RGB"),(400,400),method=Image.Resampling.BILINEAR)
             tmp=path.with_suffix(f".{os.getpid()}.part")
             art.save(tmp,format="PNG",compress_level=2)
             tmp.replace(path)
@@ -123,7 +152,9 @@ def build(state):
             old.unlink(missing_ok=True)
     except Exception as exc:
         miss.touch()
-        print("Cover unavailable:",type(exc).__name__,flush=True)
+        for old in sorted(CACHE.glob("*.miss"),key=lambda p:p.stat().st_mtime,reverse=True)[96:]:
+            old.unlink(missing_ok=True)
+        print("Cover unavailable:",type(exc).__name__,str(exc)[:65] if isinstance(exc,ValueError) else "",flush=True)
 
 
 class Loader:
@@ -132,12 +163,16 @@ class Loader:
         self.proc=None
         self.key=None
         self.next=0
+        self.track=None
+        self.start=0
         self.picture=None
 
     def poll(self,data,now):
-        if now<self.next:
+        track=(data.get("artist"),data.get("album"),data.get("title"))
+        if self.track==track and now<self.next:
             return self.picture
-        self.next=now+1
+        self.track=track
+        self.next=now+(.15 if self.proc else 1)
         if self.proc and self.proc.poll() is not None:
             self.proc=None
         try:
@@ -145,14 +180,17 @@ class Loader:
             if path!=self.key:
                 self.key=path
                 self.picture=None
-                self.start=now+2.5
+                self.start=now
+                if self.proc:
+                    self.proc.terminate()
             if path and path.is_file():
                 self.picture=str(path)
             elif path and not self.proc and now>=self.start:
                 miss=path.with_suffix(".miss")
-                if not miss.exists() or time.time()-miss.stat().st_mtime>21600:
+                if not miss.exists() or time.time()-miss.stat().st_mtime>1200:
                     self.proc=subprocess.Popen([sys.executable,"-B",__file__,str(self.state)])
                     self.start=now+120
+                    self.next=now+.15
         except OSError:
             self.picture=None
         return self.picture

@@ -128,7 +128,7 @@ class DisplayTests(unittest.TestCase):
         self.assertLess(lib.zm_size(0,0,1,size),0)
 
     def test_partial_frames_match_full_redraw(self):
-        for w,h in ((320,170),(1280,720)):
+        for w,h in ((320,170),(800,450),(1280,720)):
             d=data()
             scene=view.Scene(d,w,h)
             buf=cairo.ImageSurface(cairo.FORMAT_RGB24,w,h)
@@ -165,7 +165,7 @@ class DisplayTests(unittest.TestCase):
         opener=Mock()
         opener.open.return_value.__enter__=Mock(return_value=opener)
         opener.open.return_value.__exit__=Mock(return_value=False)
-        opener.read.side_effect=[b'{}',b'{"results":[{"artistName":"A","trackName":"B","artworkUrl100":"https://is1-ssl.mzstatic.com/100x100bb.jpg"}]}',b'image']
+        opener.read.side_effect=[b'{"results":[{"artistName":"A","trackName":"B","artworkUrl100":"https://is1-ssl.mzstatic.com/100x100bb.jpg"}]}',b'image']
         with patch("urllib.request.build_opener",return_value=opener):
             self.assertEqual(covers.download("A","B"),b"image")
 

@@ -12,6 +12,7 @@ import time
 
 from gi.repository import GLib, Gio
 import bridge
+import focus
 import blue
 from route import Audio, RUNTIME, displays, hdmi_connected, listing, pick_display, run
 
@@ -170,6 +171,8 @@ def serve():
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, stop)
     screen, audio, player = Display(), Audio(), bridge.Player()
+    background=focus.Focus()
+    background.sync(False)
     buffered = bridge.ENABLED.exists()
     print("ZERO Music 2 ·", "BlueALSA + PCM" if buffered else "PipeWire", flush=True)
     bus = old = last_check = None
@@ -188,6 +191,7 @@ def serve():
                 clock = time.monotonic()
                 now, pcm = watch.snapshot(bus, clock)
                 if not now:
+                    background.sync(False)
                     if live:
                         player.stop()
                         screen.stop()
@@ -238,13 +242,17 @@ def serve():
                 old = now
                 last_check = check
                 screen.sync(pick_display(options, tv), tv, force)
-                time.sleep(.40)
+                background.sync(tv and plugged and now["playing"] and now["active"]
+                                and audio.output=="HDMI" and screen.proc is not None)
+                time.sleep(.30)
             except ERRORS as exc:
+                background.sync(False)
                 if last_error != str(exc):
                     print("Receiver:", exc, flush=True)
                     last_error = str(exc)
                 time.sleep(2)
     finally:
+        background.sync(False)
         player.stop()
         screen.stop()
         audio.release()
@@ -252,6 +260,7 @@ def serve():
 
 
 def doctor():
+    print("TV focus", "on" if focus.FLAG.exists() else "off",read(focus.STATE))
     print("Маршрут", read(MODE, "auto"), "· HDMI", "подключён" if hdmi_connected() else "отключён")
     for args in (("systemctl", "--user", "is-active", "zero-music.service"),
                  ("pactl", "get-default-sink"), ("pactl", "list", "short", "sinks"),
@@ -303,13 +312,20 @@ def doctor():
 def main():
     parser = argparse.ArgumentParser(prog="zero-music")
     parser.add_argument("action", nargs="?", default="doctor", choices=[
-        "serve", "pair", "doctor", "auto", "local", "hdmi", "show", "hide", "audio-only", "lite", "full",
+        "focus-on","focus-off","serve", "pair", "doctor", "auto", "local", "hdmi", "show", "hide", "audio-only", "lite", "full",
         "play", "pause", "previous", "next", "check-sink", "covers-on", "covers-off",
         "smooth", "standard", "buffered", "pipewire", "restore", "quiet", "visual"])
     action = parser.parse_args().action
     BASE.mkdir(mode=0o700, exist_ok=True)
     if action == "serve":
         serve()
+    elif action in ("focus-on","focus-off"):
+        if action=="focus-on":
+            focus.FLAG.parent.mkdir(parents=True,exist_ok=True)
+            focus.FLAG.touch()
+        else:
+            focus.FLAG.unlink(missing_ok=True)
+        print("ZERO Music",action)
     elif action in ("buffered", "pipewire", "restore"):
         return subprocess.call(["/bin/bash",str(HERE/"engine.sh"),action])
     elif action in ("smooth","standard"):

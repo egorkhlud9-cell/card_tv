@@ -241,9 +241,7 @@ class ScreenTests(unittest.TestCase):
             canvas = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h)
             scene.paint(cairo.Context(canvas), now, 105)
             self.assertNotEqual(bytes(canvas.get_data()[:3]), b"\0\0\0")
-            for x, action in ((-108, "Previous"), (0, "Pause"), (108, "Next")):
-                cx, cy, k = scene.controls
-                self.assertEqual(scene.hit(scene.dx+(cx+x*k)*scene.scale, scene.dy+cy*scene.scale, True), action)
+            self.assertFalse(hasattr(scene,"controls"))
         self.assertEqual(view.elapsed(63000), "1:03")
 
 

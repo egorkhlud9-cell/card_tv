@@ -229,35 +229,6 @@ def device(c, x, y, k, hdmi, color):
     c.restore()
 
 
-def buttons(c, cx, cy, k, playing, enabled):
-    c.save()
-    c.translate(cx, cy)
-    c.scale(k, k)
-    ink(c, WHITE if enabled else MUTED)
-    disc(c, 0, 0, 37)
-    ink(c, "11121C")
-    if playing:
-        for x in (-7, 7):
-            rounded(c, x-3.5, -12, 7, 24, 2)
-            c.fill()
-    else:
-        c.move_to(-8, -14)
-        c.line_to(15, 0)
-        c.line_to(-8, 14)
-        c.fill()
-    for side in (-1, 1):
-        c.save()
-        c.scale(side, 1)
-        ink(c, WHITE if enabled else MUTED)
-        c.move_to(99, -11)
-        c.line_to(115, 0)
-        c.line_to(99, 11)
-        c.fill()
-        line(c, [(117, -10), (117, 10)], 3.5)
-        c.restore()
-    c.restore()
-
-
 def elapsed(ms):
     minutes, seconds = divmod(max(0, int(ms))//1000, 60)
     return f"{minutes}:{seconds:02d}"
@@ -266,7 +237,7 @@ def elapsed(ms):
 def sleeve(c, x, y, size, palette, seed, cover):
     if cover:
         try:
-            img = cairo.ImageSurface.create_from_png(cover)
+            img = cover if isinstance(cover,cairo.ImageSurface) else cairo.ImageSurface.create_from_png(cover)
             c.save()
             rounded(c,x,y,size,size,size*.046)
             c.clip()
@@ -328,7 +299,7 @@ def cover_theme(path, fallback):
         return fallback
     try:
         import colorsys
-        image=cairo.ImageSurface.create_from_png(path)
+        image=path if isinstance(path,cairo.ImageSurface) else cairo.ImageSurface.create_from_png(path)
         # Sample a sparse grid. Weight chroma but keep dominant shades.
         pixels=memoryview(image.get_data()).cast("I")
         bins={}
@@ -356,10 +327,15 @@ class Scene:
         self.scale=min(w/320,h/170) if self.small else min(w/1280,h/720)
         self.dx=(w-(320 if self.small else 1280)*self.scale)/2
         self.dy=(h-(170 if self.small else 720)*self.scale)/2
-        self.controls=(224,139,.47) if self.small else (896,562,1.02)
+        cover=None
+        if data.get("cover"):
+            try:
+                cover=cairo.ImageSurface.create_from_png(data["cover"])
+            except (cairo.Error,OSError):
+                pass
         key="|".join(data[k] for k in ("title","artist","album"))
         seed=int.from_bytes(hashlib.sha256(key.encode()).digest()[:4])
-        palette=cover_theme(data.get("cover"),THEMES[seed%len(THEMES)])
+        palette=cover_theme(cover,THEMES[seed%len(THEMES)])
         self.tint=palette[2]
         self.accent=palette[-1]
         self.bg=cairo.ImageSurface(cairo.FORMAT_RGB24,w,h)
@@ -384,7 +360,7 @@ class Scene:
             device(c,299-n,16,.44,tv,self.accent)
             bluetooth(c,131,16,.49,self.accent)
             label(c,data["phone"],140,20,10,SOFT,91)
-            sleeve(c,11,43,112,palette,seed,data.get("cover"))
+            sleeve(c,11,43,112,palette,seed,cover)
             label(c,title,136,59,17,WHITE,174,True,minimum=12)
             label(c,artist,136,77,12,SOFT,174,minimum=10)
         else:
@@ -402,7 +378,7 @@ class Scene:
                 ink(c,"030409",.065)
                 rounded(c,83-i*1.8,161-i,430+i*3.6,430+i*3.6,20+i*2)
                 c.fill()
-            sleeve(c,83,153,430,palette,seed,data.get("cover"))
+            sleeve(c,83,153,430,palette,seed,cover)
             lines=wrap_title(c,title,561)
             if len(lines)==1:
                 label(c,title,614,275,56,WHITE,562,True,minimum=41)
@@ -413,26 +389,26 @@ class Scene:
             album=data["album"]
             if album and album!=title:
                 label(c,album,619,359,18,MUTED,556)
-            ink(c,WHITE,.095)
-            line(c,[(66,637),(1212,637)],1)
-            ink(c,self.accent)
-            disc(c,75,677,4)
-            label(c,"Bluetooth Audio",90,683,16,SOFT)
-            if data.get("codec"):
-                label(c,data["codec"].upper(),252,683,16,WHITE,86,True)
-            if data.get("rate"):
-                label(c,f"{data['rate']/1000:g} кГц",338,683,16,SOFT)
-            label(c,"←   →    Трек",749,683,15,MUTED)
-            label(c,"Пробел    Пауза",897,683,15,MUTED)
-            label(c,"↑   ↓    Громкость",1068,683,15,MUTED)
-        buttons(c,*self.controls,data["playing"],bool(data["control"]))
-        self.track=(137,100,170,2.4,9) if self.small else (620,447,552,4.2,17)
+        self.track=(137,119,170,2.4,9) if self.small else (620,515,552,4.2,17)
         self.badge=(136,37,.48) if self.small else (620,166,1)
-        self.regions=([(133,28,178,17),(131,79,183,41)] if self.small else
-                      [(611,147,366,41),(607,375,579,116)])
-        # Only the margins around the sleeve move. Keep its pixels untouched.
+        x,y,k=self.badge
+        c.save()
+        c.translate(x,y)
+        c.scale(k,k)
+        caption(c,"СЕЙЧАС ИГРАЕТ" if data["playing"] else "НА ПАУЗЕ",43,6,self.accent,16,1.45)
+        c.restore()
+        self.regions=([(133,28,21,17),(131,85,183,59)] if self.small else
+                      [(611,147,44,41),(607,393,579,164)])
         self.halo=[] if self.small else [(0,0,640,180),(0,180,85,380),
                                         (0,560,640,160),(511,180,129,380)]
+        # Rasterize once at backing resolution. Frames only translate two sprites.
+        self.lights=[]
+        if self.halo:
+            r=round(172*self.scale)
+            for color in (self.accent,self.tint):
+                img=cairo.ImageSurface(cairo.FORMAT_ARGB32,2*r,2*r)
+                glow(cairo.Context(img),r,r,r,color,.30)
+                self.lights.append(img)
         self.regions.extend(self.halo)
         self.dirty=[(int(self.dx+x*self.scale),int(self.dy+y*self.scale),
                      math.ceil(a*self.scale)+2,math.ceil(b*self.scale)+2)
@@ -450,12 +426,19 @@ class Scene:
         if self.halo and data["playing"]:
             c.save()
             c.rectangle(0,0,640,720)
-            rounded(c,83,153,430,430,20)
+            c.rectangle(83,153,430,430)
             c.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
             c.clip()
-            t=now*.29
-            glow(c,280+184*math.sin(t),360+182*math.cos(t),174,self.accent,.24)
-            glow(c,280-184*math.sin(t),360-182*math.cos(t),174,self.tint,.34)
+            t=now*.27
+            for sign,img in zip((1,-1),self.lights):
+                x=280+sign*184*math.sin(t)
+                y=360+sign*182*math.cos(t)
+                x,y=c.user_to_device(x,y)
+                c.save()
+                c.identity_matrix()
+                c.set_source_surface(img,round(x)-img.get_width()//2,round(y)-img.get_height()//2)
+                c.paint()
+                c.restore()
             c.restore()
         x,y,k=self.badge
         c.save()
@@ -466,21 +449,24 @@ class Scene:
         for i in range(5):
             h=(4+energy[i]*.09 if energy else (8,17,22,12,17)[i]) if data["playing"] else 5
             line(c,[(3+i*6,-h/2),(3+i*6,h/2)],3.3)
-        caption(c,"СЕЙЧАС ИГРАЕТ" if data["playing"] else "НА ПАУЗЕ",43,6,self.accent,16,1.45)
         c.restore()
         x,y,width,thickness,size=self.track
         duration=data["duration"]
         pos=data["anchor"]+(max(0,now-data["since"])*1000 if data["playing"] else 0)
-        if quiet and data["playing"] and not self.small:
-            # Slow ambient ribbons, independent of the audio meter.
+        if not levels and data["playing"] and not self.small:
+            # Three cubic ribbons share the same endpoints and move out of phase.
             for j in range(3):
-                ink(c,self.accent,.18+j*.09)
-                line(c,[(x+width*i/60,407+math.sin(math.pi*i/60)*(
-                      12*math.sin(i*.15+now*.52+j*.75)+5*math.cos(i*.29-now*.32+j)))
-                      for i in range(61)],1.8)
+                t=now*.73+j*.89
+                a,b=math.sin(t)*32,math.cos(t*.74)*25
+                ink(c,self.accent,.20+j*.12)
+                c.set_line_width(1.9)
+                c.move_to(x,450)
+                c.curve_to(x+108,450+a,x+185,450-b,x+271,450-a*.42)
+                c.curve_to(x+355,450+a*.19,x+465,450+b,x+width,450)
+                c.stroke()
         # 48 recent stereo peaks. No synthetic beats or local microphone input.
         if levels and not quiet and data["playing"]:
-            cy,amp,stroke=(89,6,1.65) if self.small else (407,24,4)
+            cy,amp,stroke=(97,6,1.65) if self.small else (450,31,4)
             for i,peak in enumerate(levels):
                 a=(i+.5)/len(levels)
                 px=x+width*a
@@ -501,14 +487,6 @@ class Scene:
             label(c,"Bluetooth Audio",x,y+size*1.85,size,SOFT)
         c.restore()
 
-    def hit(self,px,py,playing):
-        cx,cy,k=self.controls
-        x,y=((px-self.dx)/self.scale-cx)/k,((py-self.dy)/self.scale-cy)/k
-        for offset,action in [(-108,"Previous"),(0,"Pause" if playing else "Play"),(108,"Next")]:
-            if abs(x-offset)<48 and abs(y)<45:
-                return action
-        return None
-
 
 def state_key(data):
     return tuple(data.get(k) for k in ("title","artist","album","phone","output","playing",
@@ -520,19 +498,8 @@ def action(data,which):
         return
     from gi.repository import GLib
     import blue
-    from route import pulse
     try:
-        if which in ("Up","Down","Mute"):
-            if which=="Mute":
-                pulse("set-sink-mute","@DEFAULT_SINK@","toggle")
-            else:
-                import re
-                raw=pulse("get-sink-volume","@DEFAULT_SINK@")
-                m=re.search(r"(\d+)%",raw)
-                if m:
-                    vol=max(0,min(100,int(m[1])+(4 if which=="Up" else -4)))
-                    pulse("set-sink-volume","@DEFAULT_SINK@",f"{vol}%")
-        elif data["control"]:
+        if data["control"] and which in ("Pause","Play"):
             blue.command(blue.system_bus(),data["control"],which)
     except (GLib.Error,OSError,RuntimeError,subprocess.TimeoutExpired) as exc:
         print("Controls:",exc,flush=True)
@@ -558,32 +525,22 @@ def native(statefile,tv):
     generation=0
     loader=covers.Loader(statefile)
     scene=data=previous=None
-    last_stamp=last_tick=next_check=0
+    last_stamp=next_frame=next_check=0
+    interval=.05 if w<=900 else 1/15
     quiet=False
     flag=config/"quiet"
     while True:
-        event=lib.zm_wait(max(0,min(250,int((last_tick+.20-time.monotonic())*1000))) if scene else 0)
+        event=lib.zm_wait(max(0,min(250,math.ceil((next_frame-time.monotonic())*1000))))
         if event<0:
             return 0 if event==-1 else 3
-        if data and event:
-            if event==7 and not lite:
-                config.mkdir(exist_ok=True,parents=True)
-                if flag.exists():
-                    flag.unlink()
-                else:
-                    flag.touch()
-                next_check=0
-            elif event==8 and scene:
-                action(data,scene.hit(lib.zm_x(),lib.zm_y(),data["playing"]))
-            else:
-                action(data,{1:"Pause" if data["playing"] else "Play",2:"Previous",3:"Next",
-                             4:"Up",5:"Down",6:"Mute"}.get(event))
+        if data and event==1:
+            action(data,"Pause" if data["playing"] else "Play")
         now=time.monotonic()
-        if scene and now-last_tick<.195:
+        if now<next_frame:
             continue
-        last_tick=now
+        next_frame=now+(interval if data and data["playing"] and w>540 else .2)
         if now>=next_check:
-            next_check=now+.35
+            next_check=now+.15
             stamp=statefile.stat().st_mtime_ns
             if stamp!=last_stamp:
                 data=json.loads(statefile.read_text())
@@ -604,7 +561,7 @@ def native(statefile,tv):
             if sample:
                 levels=sample["levels"]
         tick=int(now) if data["playing"] and data["duration"] else 0
-        signature=(levels,tick,quiet,data["anchor"],int(now*5) if data["playing"] and scene.halo else 0)
+        signature=(levels,tick,quiet,data["anchor"],now if data["playing"] and scene.halo else 0)
         if signature==last_paint:
             continue
         index=lib.zm_free()
@@ -639,6 +596,8 @@ def show(statefile, tv):
     window = Gtk.Window(title="ZERO Music")
     window.set_decorated(False)
     window.set_default_size(320, 170)
+    import covers
+    loader=covers.Loader(statefile)
     area = Gtk.DrawingArea()
     window.add(area)
     data = json.loads(statefile.read_text())
@@ -661,8 +620,9 @@ def show(statefile, tv):
         if tick_count % 3 == 0:
             try:
                 stamp = statefile.stat().st_mtime_ns
-                if stamp != changed:
-                    new = json.loads(statefile.read_text())
+                new = json.loads(statefile.read_text()) if stamp!=changed else data.copy()
+                new["cover"]=loader.poll(new,time.monotonic())
+                if new!=data:
                     if state_key(data)!=state_key(new):
                         scene = None
                     data, changed = new, stamp
@@ -692,15 +652,7 @@ def show(statefile, tv):
             Gtk.main_quit()
         elif name in ("space", "Return", "AudioPlay", "AudioPause"):
             act("Pause" if data["playing"] else "Play")
-        elif name in ("Left", "a", "A", "AudioPrev"):
-            act("Previous")
-        elif name in ("Right", "d", "D", "AudioNext"):
-            act("Next")
         return True
-
-    def clicked(_, event):
-        if scene:
-            act(scene.hit(event.x, event.y, data["playing"]))
 
     def fullscreen(*_):
         screen = window.get_screen()
@@ -717,8 +669,6 @@ def show(statefile, tv):
         return False
 
     area.connect("draw", draw)
-    area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-    area.connect("button-press-event", clicked)
     window.connect("key-press-event", key)
     window.connect("destroy", Gtk.main_quit)
     window.get_screen().connect("monitors-changed", fullscreen)

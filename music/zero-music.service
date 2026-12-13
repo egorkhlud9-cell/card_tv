@@ -6,6 +6,7 @@ After=pipewire.service pipewire-pulse.service wireplumber.service
 [Service]
 Type=simple
 ExecStart=/usr/bin/python3 -B -u "%h/.local/share/zero-music/receiver.py" serve
+ExecStopPost=/usr/bin/python3 -B "%h/.local/share/zero-music/focus.py"
 Restart=on-failure
 RestartSec=4
 KillMode=mixed
