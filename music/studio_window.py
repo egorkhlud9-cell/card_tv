@@ -27,8 +27,8 @@ class Window:
         self.window.fullscreen()
         self.app.paint()
         GLib.timeout_add(100,self.tick)
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,signal.SIGTERM,self.stop)
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,signal.SIGINT,self.stop)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,signal.SIGTERM,self.terminate)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,signal.SIGINT,self.terminate)
 
     def present(self):
         self.area.queue_draw()
@@ -64,12 +64,17 @@ class Window:
         return True
 
     def stop(self,*_):
-        if self.app.running:
-            self.app.running=False
-        self.app.close()
-        (self.base/"studio-panel-ready").unlink(missing_ok=True)
+        # Only an explicit user close marks the panel hidden. The supervisor
+        # can terminate/reopen the window on HDMI hotplug without hiding it.
         (self.base/"studio-panel-hidden").touch()
         (self.base/"studio-open").unlink(missing_ok=True)
+        self.terminate()
+        return True
+
+    def terminate(self,*_):
+        self.app.running=False
+        self.app.close()
+        (self.base/"studio-panel-ready").unlink(missing_ok=True)
         if Gtk.main_level(): Gtk.main_quit()
         return False
 
@@ -80,7 +85,7 @@ def run(base,start=None):
     (base/"studio-panel-ready").write_text(str(os.getpid()))
     service=start() if start else None
     try: Gtk.main()
-    finally: window.stop()
+    finally: window.terminate()
     return service
 
 if __name__=="__main__":
