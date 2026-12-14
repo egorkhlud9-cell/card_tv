@@ -109,7 +109,7 @@ class App:
         Gtk.StyleContext.add_provider_for_screen(self.window.get_screen(),css,
                                                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.window.show_all()
-        self.page("now")
+        self.page("mix" if deck else "now")
         self.fullscreen()
         self.window.get_screen().connect("monitors-changed",lambda *_:self.fullscreen())
         self.refresh()
@@ -161,8 +161,7 @@ class App:
         self.next=self.button("Next",lambda:self.send("next"))
         self.back10=self.button("-10",lambda:self.send("seek",seconds=-10))
         self.fwd10=self.button("+10",lambda:self.send("seek",seconds=10))
-        box.pack_start(self.row(self.prev,self.back10,self.play,self.fwd10,self.next),False,False,0)
-        box.pack_start(self.row(self.button("Bluetooth",lambda:self.send("bluetooth")),self.favorite),False,False,0)
+        box.pack_start(self.row(self.prev,self.back10,self.play,self.fwd10,self.next,self.favorite),False,False,0)
         return box
 
     def search_page(self):
@@ -173,6 +172,7 @@ class App:
             b=self.button(caption,lambda source=key:self.provider(source))
             self.providers[key]=b
             providers.pack_start(b,True,True,0)
+        providers.pack_end(self.button("BT",lambda:(self.send("bluetooth"),self.page("now"))),True,True,0)
         box.pack_start(providers,False,False,0)
         line=Gtk.Box(spacing=3)
         self.entry=Gtk.Entry()
@@ -213,8 +213,6 @@ class App:
         self.volume_text=label("70%","accent",5)
         volume.pack_end(self.volume_text,False,False,0)
         box.pack_start(volume,False,False,0)
-        self.scene_info=label("HDMI DISPLAY","accent",45)
-        box.pack_start(self.scene_info,False,False,0)
         self.scene_buttons={}
         scene_row=Gtk.Box(spacing=3)
         for mode,caption in (("cover","Artwork"),("video","Video"),("nature","Ambient")):
@@ -222,6 +220,10 @@ class App:
             self.scene_buttons[mode]=b
             scene_row.pack_start(b,True,True,0)
         box.pack_start(scene_row,False,False,0)
+        self.mix_play=self.button("Play",lambda:self.send("toggle"))
+        self.mix_prev=self.button("Prev",lambda:self.send("previous"))
+        self.mix_next=self.button("Next",lambda:self.send("next"))
+        box.pack_start(self.row(self.mix_prev,self.mix_play,self.mix_next),False,False,0)
         return box
 
     def fullscreen(self):
@@ -346,9 +348,12 @@ class App:
         self.artwork(d,current)
         message=s.get("message") or ("HDMI + internal deck" if self.deck else "Tab / Enter · Esc closes")
         text(self.notice,message)
-        text(self.audio_info,output+"  /  "+("Jack ON" if jack is True else "Jack ?" if jack is None else "Jack OFF"))
-        text(self.scene_info,"HDMI / "+("Audio supported" if s.get("supported") else "No audio / unknown"
-                                       if s.get("hdmi") else "Disconnected"))
+        text(self.audio_info,("Jack ON" if jack is True else "Jack ?" if jack is None else "Jack OFF")+
+             "  /  HDMI "+("audio OK" if s.get("supported") else "no audio / unknown" if s.get("hdmi") else "off"))
+        self.mix_play.set_label(self.play.get_label())
+        self.mix_play.set_sensitive(self.play.get_sensitive())
+        self.mix_prev.set_sensitive(self.prev.get_sensitive())
+        self.mix_next.set_sensitive(self.next.get_sensitive())
         for mode,b in self.routes.items():
             b.set_relief(Gtk.ReliefStyle.NORMAL if mode==s.get("mode") else Gtk.ReliefStyle.NONE)
         for mode,b in self.scene_buttons.items():
@@ -409,7 +414,20 @@ class App:
         Gtk.main_quit()
         return True
 
+    def terminate(self):
+        if self.loader.proc and self.loader.proc.poll() is None:
+            self.loader.proc.terminate()
+            try:
+                self.loader.proc.wait(.3)
+            except Exception:
+                self.loader.proc.kill()
+                self.loader.proc.wait()
+        Gtk.main_quit()
+        return False
+
 
 if __name__=="__main__":
-    App(Path(sys.argv[1]),sys.argv[2]=="deck")
+    import signal
+    app=App(Path(sys.argv[1]),sys.argv[2]=="deck")
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,signal.SIGTERM,app.terminate)
     Gtk.main()

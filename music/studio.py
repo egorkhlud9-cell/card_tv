@@ -60,6 +60,26 @@ def hdmi_audio(root=Path("/proc/asound")):
     return False
 
 
+def pulse_jack(sinks):
+    """Use a positive Pulse port indication when EVIOCGSW is unavailable."""
+    seen=False
+    for row in sinks:
+        if route.hdmi(row) or not str(row.get("name","")).startswith("alsa_output."):
+            continue
+        ports=row.get("ports") or []
+        if isinstance(ports,dict):
+            ports=[dict(v,name=k) for k,v in ports.items() if isinstance(v,dict)]
+        for port in ports:
+            if not isinstance(port,dict) or not re.search("headphone|headset",str(port.get("name","")),re.I):
+                continue
+            status=port.get("availability")
+            if status in ("yes","available",True):
+                return True
+            if status in ("no","not available",False):
+                seen=True
+    return False if seen else None
+
+
 def wants_hdmi(mode, plugged, supported, jack):
     return mode in ("auto", "hdmi") and plugged and supported and jack is not True
 
@@ -271,6 +291,8 @@ class Studio:
         self.supported = False
         self.plugged = False
         self.jack_value = None
+        self.pulse_jack_value = None
+        self.next_jack = 0
         self.next_volume = 0
         self.volume = 70
         self.pause_until = 0
@@ -301,7 +323,14 @@ class Studio:
             self.plugged = plugged
             self.supported = hdmi_audio() if plugged else False
             self.next_route = clock+1
-        self.jack_value = self.jack.poll(clock)
+        detected=self.jack.poll(clock)
+        if detected is None and clock>=self.next_jack:
+            self.next_jack=clock+2
+            try:
+                self.pulse_jack_value=pulse_jack(route.listing("sinks"))
+            except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+                self.pulse_jack_value=None
+        self.jack_value=detected if detected is not None else self.pulse_jack_value
         return wants_hdmi(self.mode, plugged, self.supported, self.jack_value)
 
     def jack_port(self, sink):
@@ -315,7 +344,7 @@ class Studio:
                 active = active.get("name")
             ports = row.get("ports") or []
             if isinstance(ports,dict):
-                ports = [dict(value,name=name) for name,value in ports.items()]
+                ports = [dict(value,name=name) for name,value in ports.items() if isinstance(value,dict)]
             candidates = [p for p in ports if isinstance(p,dict) and
                           re.search("headphone|headset",str(p.get("name","")),re.I) and
                           p.get("availability") not in ("no","not available",False)]
@@ -397,10 +426,12 @@ class Studio:
                     self.saved = self.saved[:300]
                     atomic(self.cfg/"studio-favorites.json",json.dumps(self.saved,ensure_ascii=False))
                     self.message = "Removed from saved" if was else "Saved to library"
-                elif a in ("toggle","next","previous","seek"):
+                elif a in ("toggle","play","pause","next","previous","seek"):
                     if self.player.proc:
                         if a == "toggle":
                             self.player.pause()
+                        elif a in ("play","pause"):
+                            self.player.send("set_property","pause",a=="pause")
                         elif a == "seek" and obj.get("seconds") in (-10,10):
                             self.player.send("seek",obj["seconds"],"relative")
                         elif a in ("next","previous"):

@@ -24,6 +24,13 @@ class Routing(unittest.TestCase):
             self.assertTrue(studio.hdmi_audio(root))
             eld.write_text("monitor_present 0\neld_valid 1\nsad_count 2\n")
             self.assertFalse(studio.hdmi_audio(root))
+    def test_pulse_jack(self):
+        row={"name":"alsa_output.platform-sound","ports":{"analog-output-headphones":{"availability":"yes"}}}
+        self.assertTrue(studio.pulse_jack([row]))
+        row["ports"]["analog-output-headphones"]["availability"]="no"
+        self.assertFalse(studio.pulse_jack([row]))
+        row["ports"]["analog-output-headphones"]["availability"]="unknown"
+        self.assertIsNone(studio.pulse_jack([row]))
     def test_provider_urls(self):
         self.assertTrue(studio.public_url("https://www.youtube.com/watch?v=abc","youtube"))
         for url in ("file:///etc/passwd","https://youtube.com.evil.example/a",

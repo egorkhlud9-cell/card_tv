@@ -722,6 +722,8 @@ def main():
             (BASE/"studio-open").touch()
             (BASE/"studio-panel-hidden").unlink(missing_ok=True)
         REOPEN.touch()
+    elif action in ("play","pause","previous","next") and (bridge.CONFIG/"studio-enabled").exists():
+        studio.send(BASE,action)
     else:
         bus = blue.system_bus()
         now = bridge.merge(blue.objects(bus), bridge.sources(bridge.pcm_objects(bus)) if bridge.ENABLED.exists() else {})

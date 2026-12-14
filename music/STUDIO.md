@@ -1,0 +1,52 @@
+# ZERO Music Studio — Cardputer Zero Lite
+
+**Experimental hardware release.** Built on the existing ZERO Music 2 Bluetooth / cinema receiver; no Chromium and no second audio decoder for the controller.
+
+## Upgrade an installed ZERO Music 2
+
+Run as the desktop user (not sudo). Existing Bluetooth pairing, buffering engine and preferences are retained.
+
+```bash
+git clone -b zero-music-studio https://github.com/egorkhlud9-cell/card_tv.git ~/zero-music-studio-src
+bash ~/zero-music-studio-src/music/studio-install.sh
+```
+
+Open **ZERO Music Studio** from APPLaunch (if its applications directory exists) or the desktop applications menu. The installer uses sudo only for dependencies and the optional APPLaunch registration. For a clean stock installation, first use the original `music/install.sh --no-pair` on this branch, then the Studio installer.
+
+Update: `git -C ~/zero-music-studio-src pull --ff-only` and rerun the installer. To roll back the latest installation:
+
+```bash
+bash ~/zero-music-studio-src/music/studio-install.sh --rollback
+```
+
+## Operating modes
+
+- Internal LCD only: artwork, title/artist, progress, controls, search and saved tracks.
+- HDMI + internal LCD: existing cinema/artwork on HDMI and a separate control deck on LCD (if both outputs are enabled in Wayland). HDMI scenes: Artwork, Video, Ambient.
+- Audio is independent of the screen. Auto selects HDMI only with a connected monitor and valid ALSA ELD audio capabilities. Cardputer mode uses its local sink. HDMI mode requests HDMI but falls back to local if audio is unavailable. Headphone detection takes priority in all three modes. If the driver exposes neither a jack switch nor a positive Pulse port indication, use Cardputer manually.
+- Bluetooth receiver remains available. The app can pause the phone before starting its own track, and a resumed phone takes over from the app. No private accounts or credentials.
+- Search YouTube or SoundCloud public tracks (yt-dlp); local Music / Музыка files; Saved favorites. Select a result with Enter. Search results form a sequential queue. Stream support depends on providers and yt-dlp. Clips remain the existing muted, matched-video path; not guaranteed for every song.
+
+## Controls
+
+Tab / Shift+Tab / Enter navigate all buttons. F1 Now, F2 Search, F3 Mix. In the search entry press Enter to search, Down to focus the first result and Enter to play. In Now, Left/Right seek on app tracks; N/P next/previous. +/- changes output volume; Esc closes LCD without stopping music. To switch back to phone, use BT in Search.
+
+Mix: Auto / Cardputer / HDMI audio, volume, HDMI scene, previous/play/next. The HDMI display is not switched off when selecting Cardputer audio.
+
+Existing CLI: `zero-music show`, `zero-music doctor`, `zero-music local|auto|hdmi`, `zero-music play|pause|next|previous`.
+`zero-music local` now changes audio only when Studio is enabled.
+
+## Diagnostics
+
+```bash
+journalctl --user -u zero-music.service -n 100 --no-pager
+~/.local/bin/zero-music doctor
+~/.local/bin/zero-music memory
+cat /proc/asound/card*/eld* 2>/dev/null
+wlr-randr
+pactl list short sinks
+```
+
+Hardware acceptance: start with no HDMI, search and play a track, plug an HDMI monitor with audio, verify LCD remains on the deck; select Cardputer; insert headphones and verify local audio even with HDMI; remove headphones; unplug HDMI; verify Bluetooth and local file playback. Confirm no excessive swap using `free -h` and the existing memory command. Both displays and ES8389 behavior require a real Cardputer; no measured latency or RAM reduction is claimed.
+
+Automated tests: `PYTHONPATH=music python3 -m unittest discover -s music/tests -p test_studio.py`.
