@@ -45,8 +45,35 @@ def atomic(path, value):
         Path(name).unlink(missing_ok=True)
 
 
-def hdmi_audio(root=Path("/proc/asound")):
-    """A connected display is not necessarily an audio sink. Require valid ELD."""
+def edid_audio(data):
+    """Check CTA-861 basic audio or audio data block in a checksum-valid EDID."""
+    if len(data)<128 or data[:8]!=b"\x00\xff\xff\xff\xff\xff\xff\x00" or sum(data[:128])%256:
+        return False
+    for i in range(1,min(data[126]+1,len(data)//128)):
+        block=data[128*i:128*(i+1)]
+        if block[0]!=2 or sum(block)%256:
+            continue
+        if block[3]&0x40:
+            return True
+        end=block[2]
+        if not 4<=end<=127:
+            continue
+        pos=4
+        while pos<end:
+            tag=block[pos]>>5
+            size=block[pos]&31
+            pos+=1
+            if pos+size>end:
+                break
+            if tag==1 and size>=3 and size%3==0 and any(
+                    (block[j]>>3)&15 for j in range(pos,pos+size,3)):
+                return True
+            pos+=size
+    return False
+
+
+def hdmi_audio(root=Path("/proc/asound"),drm=Path("/sys/class/drm")):
+    """A connected display is not necessarily an audio sink. Require ELD or EDID evidence."""
     for path in root.glob("card*/eld*"):
         try:
             fields = dict(line.split(None, 1) for line in path.read_text().splitlines()
@@ -57,6 +84,12 @@ def hdmi_audio(root=Path("/proc/asound")):
                 return True
         except (OSError, ValueError):
             continue
+    for status in drm.glob("card*-HDMI-*/status"):
+        try:
+            if status.read_text().strip()=="connected" and edid_audio((status.parent/"edid").read_bytes()):
+                return True
+        except OSError:
+            continue
     return False
 
 
@@ -64,7 +97,7 @@ def pulse_jack(sinks):
     """Use a positive Pulse port indication when EVIOCGSW is unavailable."""
     seen=False
     for row in sinks:
-        if route.hdmi(row) or not str(row.get("name","")).startswith("alsa_output."):
+        if route.hdmi(row) or "usb" in route.description(row) or not str(row.get("name","")).startswith("alsa_output."):
             continue
         ports=row.get("ports") or []
         if isinstance(ports,dict):
@@ -195,9 +228,9 @@ def resolve(track):
 
 class Player(pocket.Files):
     """Reuse the proven private mpv IPC and event handling, with online sources."""
-    def start_track(self, track, media, headers, sink):
+    def start_track(self, track, media, headers, sink, output="pulse"):
         self.stop()
-        if not sink:
+        if not sink and output=="pulse":
             self.error = "No audio output"
             return
         local = track["source"] == "files"
@@ -208,9 +241,11 @@ class Player(pocket.Files):
                 cmd = ["mpv", "--no-config", "--no-load-scripts", "--no-ytdl",
                        "--no-video", "--no-sub", "--no-terminal", "--idle=yes",
                        "--no-input-default-bindings", "--no-audio-file-auto",
-                       "--sub-auto=no", "--audio-display=no", "--ao=pulse",
-                       "--audio-device=pulse/"+sink, "--volume=100", "--audio-buffer=.15",
+                       "--sub-auto=no", "--audio-display=no", "--ao="+output,
+                       "--volume=100", "--audio-buffer=.15",
                        "--input-ipc-client=fd://"+str(child.fileno())]
+                if output=="pulse":
+                    cmd += ["--audio-device=pulse/"+sink]
                 if local:
                     cmd += ["--cache=no", "--demuxer-lavf-o=protocol_whitelist=file"]
                 else:
@@ -333,24 +368,29 @@ class Studio:
         self.jack_value=detected if detected is not None else self.pulse_jack_value
         return wants_hdmi(self.mode, plugged, self.supported, self.jack_value)
 
-    def jack_port(self, sink):
-        if self.jack_value is not True or not sink:
+    def jack_port(self):
+        if self.jack_value is None:
             return
-        for row in route.listing("sinks"):
-            if row.get("name") != sink:
-                continue
-            active = row.get("active_port")
-            if isinstance(active,dict):
-                active = active.get("name")
-            ports = row.get("ports") or []
-            if isinstance(ports,dict):
-                ports = [dict(value,name=name) for name,value in ports.items() if isinstance(value,dict)]
-            candidates = [p for p in ports if isinstance(p,dict) and
-                          re.search("headphone|headset",str(p.get("name","")),re.I) and
-                          p.get("availability") not in ("no","not available",False)]
-            if candidates and active != candidates[0]["name"]:
-                route.pulse("set-sink-port", sink, candidates[0]["name"])
-            break
+        rows=[r for r in route.listing("sinks") if str(r.get("name","")).startswith("alsa_output.")
+              and not route.hdmi(r) and "usb" not in route.description(r)]
+        row=max(rows,key=lambda r:("es8389" in route.description(r) or "cardputer" in route.description(r),
+                                    "platform" in route.description(r),r.get("priority",0)),default=None)
+        if not row:
+            return
+        active=row.get("active_port")
+        if isinstance(active,dict):
+            active=active.get("name")
+        ports=row.get("ports") or []
+        if isinstance(ports,dict):
+            ports=[dict(v,name=k) for k,v in ports.items() if isinstance(v,dict)]
+        pattern="headphone|headset" if self.jack_value else "speaker|lineout|line-out"
+        if not self.jack_value and not re.search("headphone|headset",str(active),re.I):
+            return
+        candidates=[p for p in ports if isinstance(p,dict) and p.get("name")
+                    and re.search(pattern,str(p["name"]),re.I)
+                    and p.get("availability") not in ("no","not available",False)]
+        if candidates and active!=candidates[0]["name"]:
+            route.pulse("set-sink-port",row["name"],candidates[0]["name"])
 
     def task(self, kind, fn):
         if self.job:

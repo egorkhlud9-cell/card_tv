@@ -759,7 +759,7 @@ def action(data,which):
         import studio
         from route import RUNTIME
         try:
-            studio.send(RUNTIME/"zero-music","toggle")
+            studio.send(RUNTIME/"zero-music","pause" if which=="Pause" else "play")
         except OSError:
             pass
         return

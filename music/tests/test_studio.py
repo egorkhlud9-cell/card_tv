@@ -1,4 +1,7 @@
 import tempfile
+import shutil
+import time
+import wave
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -19,11 +22,33 @@ class Routing(unittest.TestCase):
             root=Path(tmp); card=root/"card0"; card.mkdir()
             eld=card/"eld#0.0"
             eld.write_text("monitor_present 1\neld_valid 1\nsad_count 0\n")
-            self.assertFalse(studio.hdmi_audio(root))
+            self.assertFalse(studio.hdmi_audio(root,root/"drm"))
             eld.write_text("monitor_present 1\neld_valid 1\nsad_count 2\n")
-            self.assertTrue(studio.hdmi_audio(root))
+            self.assertTrue(studio.hdmi_audio(root,root/"drm"))
             eld.write_text("monitor_present 0\neld_valid 1\nsad_count 2\n")
-            self.assertFalse(studio.hdmi_audio(root))
+            self.assertFalse(studio.hdmi_audio(root,root/"drm"))
+    def test_edid_audio(self):
+        def checksum(block):
+            block[127]=(-sum(block[:127]))%256
+            return block
+        base=bytearray(128); base[:8]=b"\x00\xff\xff\xff\xff\xff\xff\x00"; base[126]=1
+        ext=bytearray(128); ext[0]=2; ext[1]=3; ext[2]=4
+        self.assertFalse(studio.edid_audio(checksum(base)+checksum(ext)))
+        ext[3]=0x40
+        self.assertTrue(studio.edid_audio(checksum(base)+checksum(ext)))
+        ext[3]=0; ext[2]=8; ext[4]=0x23; ext[5:8]=bytes([9,7,7])
+        raw=checksum(base)+checksum(ext)
+        self.assertTrue(studio.edid_audio(raw))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); connector=root/"card0-HDMI-A-1"; connector.mkdir()
+            (connector/"status").write_text("connected")
+            (connector/"edid").write_bytes(raw)
+            self.assertTrue(studio.hdmi_audio(root,root))
+            (connector/"status").write_text("disconnected")
+            self.assertFalse(studio.hdmi_audio(root,root))
+        raw[140]^=1
+        self.assertFalse(studio.edid_audio(raw))
+
     def test_pulse_jack(self):
         row={"name":"alsa_output.platform-sound","ports":{"analog-output-headphones":{"availability":"yes"}}}
         self.assertTrue(studio.pulse_jack([row]))
@@ -42,6 +67,29 @@ class Routing(unittest.TestCase):
             rows=studio.search("soundcloud","song",[])
         self.assertEqual(len(rows),1)
         self.assertEqual((rows[0]["artist"],rows[0]["title"]),("Artist","Song"))
+    @unittest.skipUnless(shutil.which("mpv"),"mpv required")
+    def test_real_mpv_private_ipc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"test.wav"
+            with wave.open(str(path),"wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+                w.writeframes(b"\x00\x00"*(16000*8))
+            player=studio.Player()
+            self.addCleanup(player.stop)
+            track=dict(source="files",url=str(path),title="Silence",artist="",album="",duration=8000)
+            player.start_track(track,str(path),{},"",output="null")
+            until=time.monotonic()+5
+            while not player.ready and time.monotonic()<until:
+                player.poll(); time.sleep(.03)
+            self.assertTrue(player.ready,player.error)
+            player.send("set_property","pause",True)
+            until=time.monotonic()+2
+            while player.info["playing"] and time.monotonic()<until:
+                player.poll(); time.sleep(.03)
+            self.assertFalse(player.info["playing"])
+            self.assertEqual(player.info["device"],"studio")
+            player.stop()
+
     def test_atomic_and_datagram(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

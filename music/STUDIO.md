@@ -23,7 +23,7 @@ bash ~/zero-music-studio-src/music/studio-install.sh --rollback
 
 - Internal LCD only: artwork, title/artist, progress, controls, search and saved tracks.
 - HDMI + internal LCD: existing cinema/artwork on HDMI and a separate control deck on LCD (if both outputs are enabled in Wayland). HDMI scenes: Artwork, Video, Ambient.
-- Audio is independent of the screen. Auto selects HDMI only with a connected monitor and valid ALSA ELD audio capabilities. Cardputer mode uses its local sink. HDMI mode requests HDMI but falls back to local if audio is unavailable. Headphone detection takes priority in all three modes. If the driver exposes neither a jack switch nor a positive Pulse port indication, use Cardputer manually.
+- Audio is independent of the screen. Auto selects HDMI only with a connected monitor and valid ALSA ELD or CTA EDID audio capabilities. Cardputer mode uses its local sink. HDMI mode requests HDMI but falls back to local if audio is unavailable. Headphone detection takes priority in all three modes. If the driver exposes neither a jack switch nor a positive Pulse port indication, use Cardputer manually.
 - Bluetooth receiver remains available. The app can pause the phone before starting its own track, and a resumed phone takes over from the app. No private accounts or credentials.
 - Search YouTube or SoundCloud public tracks (yt-dlp); local Music / Музыка files; Saved favorites. Select a result with Enter. Search results form a sequential queue. Stream support depends on providers and yt-dlp. Clips remain the existing muted, matched-video path; not guaranteed for every song.
 

@@ -1,3 +1,9 @@
+# ZERO Music Studio
+
+The new dual-display player is documented in [STUDIO.md](STUDIO.md). This branch keeps the original ZERO Music 2 implementation and enables Studio through its separate installer.
+
+---
+
 # ZERO Music 2
 
 Bluetooth-плеер для Cardputer Zero на штатной Debian 13 с labwc, BlueZ, PipeWire и WirePlumber 0.5. Телефон передаёт музыку по A2DP. Подключи HDMI, чтобы перенести воспроизведение на телевизор. При отключении кабеля звук возвращается на Cardputer.

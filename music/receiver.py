@@ -360,9 +360,9 @@ def serve():
                     changed = True
                 if changed or clock >= next_audio:
                     try:
+                        if deck and not route_tv:
+                            deck.jack_port()
                         output = audio.apply(route_tv, now["device"].split("dev_")[-1])
-                        if deck:
-                            deck.jack_port(audio.sink)
                         waiting = not output or (route_tv and output != "HDMI")
                         next_audio = clock + (2 if waiting or changed else 30)
                     except ERRORS as exc:
