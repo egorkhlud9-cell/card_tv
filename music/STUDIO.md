@@ -50,3 +50,7 @@ pactl list short sinks
 Hardware acceptance: start with no HDMI, search and play a track, plug an HDMI monitor with audio, verify LCD remains on the deck; select Cardputer; insert headphones and verify local audio even with HDMI; remove headphones; unplug HDMI; verify Bluetooth and local file playback. Confirm no excessive swap using `free -h` and the existing memory command. Both displays and ES8389 behavior require a real Cardputer; no measured latency or RAM reduction is claimed.
 
 Automated tests: `PYTHONPATH=music python3 -m unittest discover -s music/tests -p test_studio.py`.
+
+## APPLaunch loading fix
+
+The APPLaunch child now draws the first LCD frame itself; the audio supervisor starts asynchronously. The launcher-provided framebuffer and keyboard paths take precedence. A visible inherited Wayland session is supported too. The foreground lock suppresses duplicate LCD windows from the audio supervisor. On stock framebuffer use Tab to change pages, arrows to select, Enter to activate; Space toggles playback on Now, Esc returns or closes. Diagnostics: `tail -n 80 ~/.local/state/zero-music/studio-launch.log` and `cat /proc/fb`. Hardware qualification is still required.

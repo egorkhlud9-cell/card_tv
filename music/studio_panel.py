@@ -61,8 +61,9 @@ def clock(ms):
 
 
 class App:
-    def __init__(self, base, deck):
+    def __init__(self, base, deck, foreground=False):
         self.base,self.deck=base,deck
+        self.foreground=foreground
         self.state={}
         self.now={}
         self.generation=-1
@@ -83,6 +84,7 @@ class App:
         self.window.add(root)
         header=Gtk.Box(spacing=3)
         brand=label("ZERO / "+("CONTROL DECK" if deck else "MUSIC"),"accent")
+        self.brand=brand
         self.route_label=label("","subtle",20)
         self.route_label.set_xalign(1)
         header.pack_start(brand,True,True,0)
@@ -320,6 +322,10 @@ class App:
         self.state=load(self.base/"studio.json")
         self.now=load(self.base/"now.json")
         s,d=self.state,self.now
+        if self.foreground and "tv" in s and bool(s["tv"])!=self.deck:
+            self.deck=bool(s["tv"])
+            text(self.brand,"ZERO / "+("CONTROL DECK" if self.deck else "MUSIC"))
+            self.page("mix" if self.deck else "now")
         current=time.monotonic()
         jack=s.get("jack")
         output=s.get("output") or "No audio"

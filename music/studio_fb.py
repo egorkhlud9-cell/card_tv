@@ -143,7 +143,10 @@ class App:
         except (OSError,ValueError): self.notice="Music service unavailable"
 
     def refresh(self):
+        was_tv=bool(self.state.get("tv"))
         self.state=load(self.base/"studio.json")
+        if bool(self.state.get("tv"))!=was_tv:
+            self.change_page(2 if self.state.get("tv") else 0)
         self.now=load(self.base/"now.json")
         self.connected=(self.base/"studio.sock").is_socket()
         if self.state.get("generation",-1)!=self.generation:

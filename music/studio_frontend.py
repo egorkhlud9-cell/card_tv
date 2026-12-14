@@ -61,7 +61,24 @@ def backend():
     if forced=="fbdev" or forced=="auto" and explicit:
         if not fb: raise RuntimeError("LCD framebuffer not found")
         return "fbdev",fb
-    if forced=="wayland" or any(os.environ.get(k) for k in ("WAYLAND_DISPLAY","WAYLAND_SOCKET","DISPLAY")):
+    if forced=="wayland": return "wayland",None
+    if forced not in ("auto","fbdev","wayland"):
+        raise RuntimeError("Unknown ZERO_STUDIO_BACKEND")
+    if os.environ.get("ZERO_STUDIO_APPLAUNCH")=="1" and fb:
+        # Stock APPLaunch draws directly to the LCD. An inherited Wayland
+        # variable may refer to a headless or HDMI-only compositor.
+        if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("WAYLAND_SOCKET"):
+            import route
+            try:
+                ports=route.outputs(route.run("wlr-randr",timeout=1.5))
+                if any(v and n.upper().startswith(("SPI","DSI","DPI")) for n,v in ports.items()):
+                    return "wayland",None
+            except (OSError,RuntimeError,subprocess.SubprocessError):
+                pass
+        elif os.environ.get("WAYLAND_SOCKET"):
+            return "wayland",None
+        return "fbdev",fb
+    if any(os.environ.get(k) for k in ("WAYLAND_DISPLAY","WAYLAND_SOCKET","DISPLAY")):
         return "wayland",None
     if fb: return "fbdev",fb
     import route
@@ -107,7 +124,7 @@ def main():
                 from gi.repository import Gtk,GLib
                 if not Gtk.init_check()[0]:
                     raise RuntimeError("Cannot open inherited graphics session")
-                app=studio_panel.App(BASE,False)
+                app=studio_panel.App(BASE,False,foreground=True)
                 while Gtk.events_pending():
                     Gtk.main_iteration_do(False)
                 service=start_service()

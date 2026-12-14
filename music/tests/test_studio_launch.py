@@ -1,4 +1,6 @@
 import fcntl
+import os
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
@@ -18,6 +20,9 @@ class Launch(unittest.TestCase):
             p=Path(tmp)/"fb"; p.write_text("0 vc4drmfb\n1 panel-mipi-dbidrmfb\n")
             self.assertEqual(front.fb_device({},p,Path("/dev")),Path("/dev/fb1"))
             self.assertEqual(front.fb_device({"APPLAUNCH_LINUX_FBDEV_DEVICE":"/dev/fb2"},p),Path("/dev/fb2"))
+    def test_backend_prefers_explicit_lcd_over_wayland(self):
+        with patch.dict(os.environ,{"APPLAUNCH_LINUX_FBDEV_DEVICE":"/dev/fb1","WAYLAND_DISPLAY":"wayland-0","ZERO_STUDIO_BACKEND":"auto"},clear=True):
+            self.assertEqual(front.backend(),("fbdev",Path("/dev/fb1")))
     def test_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp)

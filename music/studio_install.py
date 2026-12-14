@@ -22,7 +22,7 @@ APPFILES=tuple(("blue bridge cinema covers film focus playcheck pocket tags rece
                 "video-link view weather upgrade studio studio_panel studio_install studio_frontend studio_fb").split())
 APPFILES=tuple(n+".py" for n in APPFILES)+("screen.so","zero-pcm","zero-film","coast.png","dusk.png","engine.sh")
 SYSTEM=Path("/usr/share/APPLaunch/applications")
-WRAPPER="#!/bin/sh\n# ZERO Music Studio managed launcher\nexec \"$HOME/.local/bin/zero-music-studio\" \"$@\"\n"
+WRAPPER="#!/bin/sh\n# ZERO Music Studio managed launcher\nexport ZERO_STUDIO_APPLAUNCH=1\nexec \"$HOME/.local/bin/zero-music-studio\" \"$@\"\n"
 
 
 def cmd(*args,timeout=60,**kwargs):
@@ -139,8 +139,9 @@ def prepare(stage,system):
     cmd("/usr/bin/python3","-B","-c",
         "import receiver,studio,studio_panel; import ctypes; ctypes.CDLL('./screen.so')",
         cwd=stage,timeout=30)
-    cmd("/usr/bin/python3","-B","-m","unittest","discover","-s",SRC/"tests","-p","test_studio.py",
-        env=dict(os.environ,PYTHONPATH=str(stage)),timeout=30)
+    for pattern in ("test_studio.py","test_studio_launch.py"):
+        cmd("/usr/bin/python3","-B","-m","unittest","discover","-s",SRC/"tests","-p",pattern,
+            env=dict(os.environ,PYTHONPATH=str(stage)),timeout=30)
     (stage/"enabled").touch()
     shutil.copyfile(SRC/"studio-launch.sh",stage/"launcher")
     # Quote the absolute executable as required by the desktop entry specification.
