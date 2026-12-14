@@ -201,7 +201,7 @@ class Files:
         if self.proc.poll() is not None:
             self.fail("mpv завершён")
             return
-        if not self.ready and time.monotonic()-self.started>7:
+        if not self.ready and time.monotonic()-self.started>getattr(self,"startup_timeout",7):
             self.fail("Таймаут файла")
             return
         try:
