@@ -127,8 +127,6 @@ def restore(folder):
 
 
 def prepare(stage,system):
-    import upgrade
-    upgrade.dependencies()
     cmd("bash",SRC/"build.sh",stage,timeout=600)
     for name in APPFILES:
         if name not in ("screen.so","zero-pcm","zero-film"):
@@ -141,7 +139,7 @@ def prepare(stage,system):
         cwd=stage,timeout=30)
     for pattern in ("test_studio.py","test_studio_launch.py"):
         cmd("/usr/bin/python3","-B","-m","unittest","discover","-s",SRC/"tests","-p",pattern,
-            env=dict(os.environ,PYTHONPATH=str(stage)),timeout=30)
+            env=dict(os.environ,PYTHONPATH=str(stage)),timeout=70)
     (stage/"enabled").touch()
     shutil.copyfile(SRC/"studio-launch.sh",stage/"launcher")
     # Quote the absolute executable as required by the desktop entry specification.
@@ -173,12 +171,20 @@ def install():
     system=SYSTEM.is_dir()
     if system:
         cmd("sudo","-v")
+    # Resolve package dependencies before interrupting playback. The build
+    # and real MPV smoke test then run without our receiver competing for RAM.
+    import upgrade
+    upgrade.dependencies()
     with tempfile.TemporaryDirectory(dir=STATE,prefix="stage-") as work:
         stage=Path(work)
-        prepare(stage,system)
         backup=snapshot(system)
+        was_active=json.loads((backup/"manifest.json").read_text())["active"]
+        changed=False
         try:
+            print("Stopping ZERO Music for isolated build and playback tests",flush=True)
             service("stop")
+            prepare(stage,system)
+            changed=True
             for name,(path,root,mode) in targets(system).items():
                 replace(stage/name,path,root,mode)
             service("start")
@@ -187,7 +193,10 @@ def install():
             tmp.write_text(backup.name)
             tmp.replace(STATE/"latest")
         except BaseException:
-            restore(backup)
+            if changed:
+                restore(backup)
+            elif was_active:
+                service("start")
             raise
     print("ZERO Music Studio installed. Open it from the applications menu.")
     print("Rollback backup:",backup)

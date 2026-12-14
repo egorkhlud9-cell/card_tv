@@ -228,7 +228,7 @@ def resolve(track):
 
 class Player(pocket.Files):
     """Reuse the proven private mpv IPC and event handling, with online sources."""
-    def start_track(self, track, media, headers, sink, output="pulse"):
+    def start_track(self, track, media, headers, sink, output="pulse", diagnostic=None):
         self.stop()
         if not sink and output=="pulse":
             self.error = "No audio output"
@@ -255,12 +255,16 @@ class Player(pocket.Files):
                         cmd += ["--user-agent="+headers["User-Agent"]]
                     if headers.get("Referer"):
                         cmd += ["--referrer="+headers["Referer"]]
+                # Only a synthetic local file can enable verbose diagnostics;
+                # never log signed remote URLs or authentication headers.
+                if diagnostic is not None and local and output=="null":
+                    cmd += ["--log-file="+str(diagnostic),"--msg-level=all=v"]
                 self.proc = subprocess.Popen(cmd, pass_fds=(child.fileno(),),
                                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                              stderr=subprocess.DEVNULL)
             self.path = Path(media) if local else None
             self.started = time.monotonic()
-            self.startup_timeout = 7 if local else 22
+            self.startup_timeout = 35 if output=="null" else 20 if local else 30
             self.info.update(device="studio", phone={"files":"Files","youtube":"YouTube",
                              "soundcloud":"SoundCloud"}[track["source"]],
                              title=track["title"], artist=track["artist"], album=track["album"],

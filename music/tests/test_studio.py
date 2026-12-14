@@ -73,22 +73,31 @@ class Routing(unittest.TestCase):
             path=Path(tmp)/"test.wav"
             with wave.open(str(path),"wb") as w:
                 w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
-                w.writeframes(b"\x00\x00"*(16000*8))
+                w.writeframes(b"\x00\x00"*(16000*40))
             player=studio.Player()
             self.addCleanup(player.stop)
-            track=dict(source="files",url=str(path),title="Silence",artist="",album="",duration=8000)
-            player.start_track(track,str(path),{},"",output="null")
-            until=time.monotonic()+5
-            while not player.ready and time.monotonic()<until:
-                player.poll(); time.sleep(.03)
-            self.assertTrue(player.ready,player.error)
-            player.send("set_property","pause",True)
-            until=time.monotonic()+2
-            while player.info["playing"] and time.monotonic()<until:
-                player.poll(); time.sleep(.03)
-            self.assertFalse(player.info["playing"])
-            self.assertEqual(player.info["device"],"studio")
-            player.stop()
+            track=dict(source="files",url=str(path),title="Silence",artist="",album="",duration=40000)
+            log=Path(tmp)/"mpv.log"
+            player.start_track(track,str(path),{},"",output="null",diagnostic=log)
+            try:
+                until=time.monotonic()+35
+                while player.proc and not player.ready and time.monotonic()<until:
+                    player.poll(); time.sleep(.05)
+                self.assertTrue(player.ready,player.error or "MPV file-loaded deadline exceeded")
+                self.assertTrue(player.info["playing"],"MPV did not start playing")
+                player.send("set_property","pause",True)
+                until=time.monotonic()+10
+                while player.proc and player.info["playing"] and time.monotonic()<until:
+                    player.poll(); time.sleep(.05)
+                self.assertIsNotNone(player.proc,player.error)
+                self.assertTrue(player.ready,player.error)
+                self.assertFalse(player.info["playing"],"MPV pause not acknowledged")
+                self.assertEqual(player.info["device"],"studio")
+            except AssertionError as exc:
+                detail=log.read_text(errors="replace")[-2000:] if log.exists() else ""
+                self.fail(f"{exc}\nMPV diagnostic:\n{detail or '(empty)'}")
+            finally:
+                player.stop()
 
     def test_atomic_and_datagram(self):
         with tempfile.TemporaryDirectory() as tmp:

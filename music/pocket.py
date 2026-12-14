@@ -201,9 +201,6 @@ class Files:
         if self.proc.poll() is not None:
             self.fail("mpv завершён")
             return
-        if not self.ready and time.monotonic()-self.started>getattr(self,"startup_timeout",7):
-            self.fail("Таймаут файла")
-            return
         try:
             for _ in range(8):
                 chunk=self.sock.recv(16384)
@@ -224,6 +221,10 @@ class Files:
             pass
         except (OSError,ValueError,TypeError):
             self.fail("Ошибка чтения")
+        # A slow scheduler may deliver file-loaded after the nominal deadline.
+        # Drain pending IPC first, then decide whether startup actually failed.
+        if self.proc and not self.ready and time.monotonic()-self.started>getattr(self,"startup_timeout",7):
+            self.fail("Таймаут файла")
 
 
 def dispatch(base,event):
