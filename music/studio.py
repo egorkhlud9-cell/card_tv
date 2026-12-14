@@ -597,6 +597,10 @@ class Panel:
         (self.base/"studio-panel-ready").unlink(missing_ok=True)
 
     def sync(self, options, tv, visible, force=False):
+        from studio_frontend import lock_active
+        if lock_active(self.base):
+            self.stop()
+            return
         if force:
             (self.base/"studio-panel-hidden").unlink(missing_ok=True)
             self.retry = 0

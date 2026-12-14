@@ -23,6 +23,8 @@ jobs:
           bash -n music/studio-install.sh
           bash -n music/studio-launch.sh
           music/zero-film --check
+      - name: APPLaunch foreground and framebuffer smoke tests
+        run: PYTHONPATH=music /usr/bin/python3 -m unittest discover -s music/tests -p test_studio_launch.py -v
       - name: LCD layout at 320x170
         run: PYTHONPATH=music xvfb-run -a -s '-screen 0 320x170x24' /usr/bin/python3 -m unittest discover -s music/tests -p test_studio_panel.py -v
       - name: Studio and receiver regression tests

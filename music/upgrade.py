@@ -17,7 +17,7 @@ CFG = HOME/".config/zero-music"
 BIN = HOME/".local/bin"
 RUN = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))/"zero-music"
 VIDEO = APP.parent/"zero-music-video/bin/python"
-MODULES = "blue bridge cinema covers film focus playcheck pocket tags receiver route video-link view weather studio studio_panel".split()
+MODULES = "blue bridge cinema covers film focus playcheck pocket tags receiver route video-link view weather studio studio_panel studio_frontend studio_fb".split()
 FLAGS = "lite native-film online-covers gestures weather".split()
 FILES = {
     "app": (APP, [name+".py" for name in MODULES]+["screen.so","zero-pcm","zero-film","upgrade.py","coast.png","dusk.png"]),

@@ -353,7 +353,8 @@ def serve():
                 if display_change or force or clock >= next_display:
                     options = displays()
                     next_display = clock + (2 if display_change or not options else 20)
-                tv = (plugged and television("auto",plugged,options)) if deck else (
+                tv = (plugged and any(v and n.upper().startswith("HDMI")
+                      for _,ports in options for n,v in ports.items())) if deck else (
                      False if mobile.active else television(mode,plugged,options))
                 route_tv=want_audio if deck else tv
                 if old and old["tv"] != tv:

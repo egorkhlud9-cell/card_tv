@@ -10,24 +10,5 @@ if [[ "${1:-}" == "--rollback" ]]; then
 fi
 mkdir -p "$HOME/.local/state/zero-music"
 exec >>"$HOME/.local/state/zero-music/studio-launch.log" 2>&1
-if [[ ! -x "$cli" ]]; then echo "ZERO Music is not installed"; exit 1; fi
-systemctl --user start zero-music.service
-"$cli" show
-for _ in {1..50}; do
-    [[ -S "$base/studio.sock" ]] && break
-    sleep .2
-done
-[[ -S "$base/studio.sock" ]] || { echo "Studio receiver not ready"; exit 1; }
-for _ in {1..60}; do
-    [[ -s "$base/studio-panel-ready" ]] && break
-    [[ -e "$base/studio-open" ]] || exit 0
-    sleep .2
-done
-if [[ ! -s "$base/studio-panel-ready" ]]; then
-    rm -f -- "$base/studio-open"
-    echo "No internal display window; inspect zero-music.service logs"
-    exit 1
-fi
-while [[ -e "$base/studio-open" ]] && systemctl --user is-active --quiet zero-music.service; do
-    sleep 1
-done
+echo "===== ZERO Music Studio $(date -Is) ====="
+exec /usr/bin/python3 -B "$HOME/.local/share/zero-music/studio_frontend.py"
