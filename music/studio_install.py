@@ -19,7 +19,7 @@ STATE=HOME/".local/state/zero-music-studio"
 RUN=Path(os.environ.get("XDG_RUNTIME_DIR",f"/run/user/{os.getuid()}"))/"zero-music"
 SERVICE="zero-music.service"
 APPFILES=tuple(("blue bridge cinema covers film focus playcheck pocket tags receiver route "
-                "video-link view weather upgrade studio studio_panel studio_install studio_frontend studio_fb").split())
+                "video-link view weather upgrade studio studio_panel studio_install studio_frontend studio_fb studio_window").split())
 APPFILES=tuple(n+".py" for n in APPFILES)+("screen.so","zero-pcm","zero-film","coast.png","dusk.png","engine.sh")
 SYSTEM=Path("/usr/share/APPLaunch/applications")
 WRAPPER="#!/bin/sh\n# ZERO Music Studio managed launcher\nexport ZERO_STUDIO_APPLAUNCH=1\nexec \"$HOME/.local/bin/zero-music-studio\" \"$@\"\n"
@@ -135,7 +135,7 @@ def prepare(stage,system):
         (stage/name).chmod(0o755)
     cmd(stage/"zero-film","--check",timeout=10)
     cmd("/usr/bin/python3","-B","-c",
-        "import receiver,studio,studio_panel; import ctypes; ctypes.CDLL('./screen.so')",
+        "import receiver,studio,studio_panel,studio_window; import ctypes; ctypes.CDLL('./screen.so')",
         cwd=stage,timeout=30)
     for pattern in ("test_studio.py","test_studio_launch.py"):
         cmd("/usr/bin/python3","-B","-m","unittest","discover","-s",SRC/"tests","-p",pattern,

@@ -287,7 +287,7 @@ class Loader:
                 miss=path.with_suffix(".miss")
                 retry=miss.exists() and path.with_suffix(".topic").is_file()
                 if retry or (now>=self.start and (not miss.exists() or time.time()-miss.stat().st_mtime>1200)):
-                    self.proc=subprocess.Popen([sys.executable,"-B",__file__,str(self.state)])
+                    self.proc=subprocess.Popen(["nice","-n","8",sys.executable,"-B",__file__,str(self.state)])
                     self.start=now+120
                     self.next=now+.15
         except OSError:

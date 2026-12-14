@@ -27,6 +27,8 @@ jobs:
         run: PYTHONPATH=music /usr/bin/python3 -m unittest discover -s music/tests -p test_studio_launch.py -v
       - name: LCD layout at 320x170
         run: PYTHONPATH=music xvfb-run -a -s '-screen 0 320x170x24' /usr/bin/python3 -m unittest discover -s music/tests -p test_studio_panel.py -v
+      - name: Shared Cairo player on GTK
+        run: PYTHONPATH=music xvfb-run -a -s '-screen 0 320x170x24' /usr/bin/python3 -m unittest discover -s music/tests -p test_studio_window.py -v
       - name: Studio and receiver regression tests
         working-directory: music
         run: |

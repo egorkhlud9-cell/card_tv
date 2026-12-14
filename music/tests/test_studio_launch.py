@@ -40,10 +40,10 @@ class Launch(unittest.TestCase):
     def test_all_pages_without_audio_or_display_server(self):
         with tempfile.TemporaryDirectory() as tmp:
             d=FakeDisplay(); app=fb.App(Path(tmp),d)
-            for _ in range(3):
-                app.paint(); app.key("TAB")
-            self.assertEqual(d.frames,3)
-            app.key("ESC")
+            for p in ("now","menu","sources","search","scenes","output","queue","track"):
+                app.change_page(p); app.paint()
+            self.assertEqual(d.frames,8)
+            app.change_page("now"); app.key("ESC")
             self.assertFalse(app.running)
     def test_render_key_only_changes_on_whole_seconds(self):
         d=dict(playing=True,position=1000,anchor=1000,since=10,duration=5000)
@@ -51,13 +51,28 @@ class Launch(unittest.TestCase):
         self.assertEqual(fb.render_key(0,{},d,10.4),fb.render_key(0,{},other,10.4))
         self.assertNotEqual(fb.render_key(0,{},d,10.4),fb.render_key(0,{},d,11.1))
         self.assertEqual(fb.render_key(2,{},d,10.4),fb.render_key(2,{},d,11.1))
-    def test_search_keyboard(self):
+    def test_cardputer_navigation_and_typing(self):
         with tempfile.TemporaryDirectory() as tmp:
             app=fb.App(Path(tmp),FakeDisplay())
-            app.key("TAB")
-            for k in ("a","SPACE","b","BACK","c"): app.key(k)
-            self.assertEqual(app.query,"a c")
-            app.key("RIGHT")
-            self.assertEqual(app.source,1)
+            calls=[]
+            app.send=lambda a,**kw:calls.append((a,kw))
+            app.key("z"); app.key("c"); app.key("f"); app.key("s")
+            self.assertEqual([x[0] for x in calls],["previous","next","volume","volume"])
+            app.key("ENTER"); self.assertEqual(app.page,"menu")
+            app.key("ENTER"); self.assertEqual(app.page,"search")
+            for k in ("z","x","c","f","s","d","SPACE","a","BACK","b"): app.key(k)
+            self.assertEqual(app.query,"zxcfsd b")
+            app.key("ENTER")
+            self.assertEqual(calls[-1],("search",dict(source="youtube",query="zxcfsd b")))
+            app.search_focus="results"; app.state["results"]=[{"title":"1"},{"title":"2"}]
+            app.key("x"); self.assertEqual(app.result_index,1)
+            app.key("ENTER"); self.assertEqual(calls[-1][0],"select")
+            self.assertEqual(app.page,"now")
+    def test_palette_from_art(self):
+        art=cairo.ImageSurface(cairo.FORMAT_RGB24,16,16)
+        c=cairo.Context(art); c.set_source_rgb(1,0,0); c.paint()
+        red=fb.theme(art)
+        c.set_source_rgb(0,0,1); c.paint()
+        self.assertNotEqual(red,fb.theme(art))
 
 if __name__=="__main__": unittest.main()

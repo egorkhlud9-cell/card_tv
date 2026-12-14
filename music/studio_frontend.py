@@ -121,17 +121,8 @@ def main():
                     service=start_service()
                     app.run(keys)
             else:
-                import studio_panel
-                from gi.repository import Gtk,GLib
-                if not Gtk.init_check()[0]:
-                    raise RuntimeError("Cannot open inherited graphics session")
-                app=studio_panel.App(BASE,False,foreground=True)
-                while Gtk.events_pending():
-                    Gtk.main_iteration_do(False)
-                service=start_service()
-                GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,signal.SIGTERM,app.terminate)
-                GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,signal.SIGINT,app.terminate)
-                Gtk.main()
+                import studio_window
+                service=studio_window.run(BASE,start_service)
         finally:
             (BASE/"studio-open").unlink(missing_ok=True)
             (BASE/"studio-panel-ready").unlink(missing_ok=True)

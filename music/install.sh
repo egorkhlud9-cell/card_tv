@@ -64,7 +64,7 @@ if systemctl --user is-active --quiet zero-music.service; then
     systemctl --user stop zero-music.service
 fi
 install -m 0644 "$src"/{coast,dusk}.png "$app/"
-install -m 0644 "$src"/{blue,route,pocket,tags,view,weather,film,bridge,covers,focus,cinema,playcheck,video-link,upgrade,studio,studio_panel,studio_frontend,studio_fb}.py "$app/"
+install -m 0644 "$src"/{blue,route,pocket,tags,view,weather,film,bridge,covers,focus,cinema,playcheck,video-link,upgrade,studio,studio_panel,studio_frontend,studio_fb,studio_window}.py "$app/"
 install -m 0755 "$native"/{zero-pcm,screen.so,zero-film} "$src/engine.sh" "$app/"
 mkdir -p "$app/covers"
 install -m 0755 "$src/receiver.py" "$app/receiver.py"

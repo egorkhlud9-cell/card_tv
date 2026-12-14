@@ -447,6 +447,10 @@ class Studio:
                     if type(i) is int and 0 <= i < len(self.results) and not self.job:
                         self.playlist = list(self.results)
                         self.request_track(i)
+                elif a == "queue-select":
+                    i=obj.get("index")
+                    if type(i) is int and 0<=i<len(self.playlist) and not self.job:
+                        self.request_track(i)
                 elif a == "bluetooth":
                     self.pending = None
                     if self.job == "resolve":
@@ -570,7 +574,7 @@ class Studio:
                      hdmi=self.plugged, output=output, tv=tv, source=self.source,
                      results=self.results, generation=self.generation, busy=bool(self.job or self.pending),
                      message=self.message, volume=self.volume, index=self.index,
-                     count=len(self.playlist), favorite=bool(self.track and any(
+                     count=len(self.playlist), queue=self.playlist, favorite=bool(self.track and any(
                          (r["source"],r["url"])==(self.track["source"],self.track["url"]) for r in self.saved)))
         if state != self.last:
             atomic(self.base/"studio.json",json.dumps(state,ensure_ascii=False))
@@ -632,5 +636,5 @@ class Panel:
             return
         self.stop()
         self.key = key
-        self.proc = subprocess.Popen(["nice","-n","5",sys.executable,"-B",str(HERE/"studio_panel.py"),
+        self.proc = subprocess.Popen(["nice","-n","5",sys.executable,"-B",str(HERE/"studio_window.py"),
                                       str(self.base),"deck" if tv else "portable"],env=env)
