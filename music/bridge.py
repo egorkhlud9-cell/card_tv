@@ -95,11 +95,11 @@ def meter(path=METER):
 def buffer_ms():
     try:
         ms = int((CONFIG/"buffer-ms").read_text())
-        if 120 <= ms <= 450:
+        if 120 <= ms <= 900:
             return ms
     except (OSError, ValueError):
         pass
-    return 240
+    return 800 if (CONFIG/"studio-enabled").exists() else 240
 
 
 class Player:

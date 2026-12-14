@@ -351,8 +351,14 @@ def serve():
                 changed = check != last_check
                 display_change = not last_check or check[:2] != last_check[:2] or check[5]!=last_check[5]
                 if display_change or force or clock >= next_display:
-                    options = displays()
-                    next_display = clock + (2 if display_change or not options else 20)
+                    # No Wayland probe on a stock framebuffer while HDMI is absent.
+                    from studio_frontend import lock_active
+                    if deck and not plugged and lock_active(BASE):
+                        options=[]
+                        next_display=clock+15
+                    else:
+                        options = displays()
+                        next_display = clock + (2 if display_change or not options else 20)
                 tv = (plugged and any(v and n.upper().startswith("HDMI")
                       for _,ports in options for n,v in ports.items())) if deck else (
                      False if mobile.active else television(mode,plugged,options))
@@ -681,7 +687,7 @@ def main():
         return subprocess.call(["/bin/bash",str(HERE/"engine.sh"),action])
     elif action in ("smooth","standard"):
         bridge.CONFIG.mkdir(parents=True,exist_ok=True)
-        write(bridge.CONFIG/"buffer-ms","340" if action=="smooth" else "240")
+        write(bridge.CONFIG/"buffer-ms",("800" if (bridge.CONFIG/"studio-enabled").exists() else "340") if action=="smooth" else "240")
         print("При следующем подключении",bridge.buffer_ms(),"мс")
     elif action in ("quiet","visual","covers-on","covers-off"):
         bridge.CONFIG.mkdir(parents=True, exist_ok=True)

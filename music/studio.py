@@ -249,7 +249,8 @@ class Player(pocket.Files):
                 if local:
                     cmd += ["--cache=no", "--demuxer-lavf-o=protocol_whitelist=file"]
                 else:
-                    cmd += ["--cache=yes", "--cache-secs=8", "--demuxer-max-bytes=8MiB",
+                    cmd += ["--cache=yes", "--cache-secs=15", "--cache-pause=yes", "--cache-pause-initial=yes",
+                            "--cache-pause-wait=3", "--demuxer-max-bytes=12MiB",
                             "--demuxer-max-back-bytes=1MiB", "--network-timeout=12"]
                     if headers.get("User-Agent"):
                         cmd += ["--user-agent="+headers["User-Agent"]]
@@ -365,7 +366,7 @@ class Studio:
             self.next_route = clock+1
         detected=self.jack.poll(clock)
         if detected is None and clock>=self.next_jack:
-            self.next_jack=clock+2
+            self.next_jack=clock+5
             try:
                 self.pulse_jack_value=pulse_jack(route.listing("sinks"))
             except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
@@ -547,8 +548,8 @@ class Studio:
                 self.message=self.player.error
                 self.player.stop()
                 self.track=None
-        if sink and clock >= self.next_volume:
-            self.next_volume = clock+3
+        if sink and self.opened() and clock >= self.next_volume:
+            self.next_volume = clock+8
             try:
                 row = next((s for s in route.listing("sinks") if s["name"]==sink),None)
                 if row:
@@ -631,5 +632,5 @@ class Panel:
             return
         self.stop()
         self.key = key
-        self.proc = subprocess.Popen([sys.executable,"-B",str(HERE/"studio_panel.py"),
+        self.proc = subprocess.Popen(["nice","-n","5",sys.executable,"-B",str(HERE/"studio_panel.py"),
                                       str(self.base),"deck" if tv else "portable"],env=env)

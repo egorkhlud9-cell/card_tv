@@ -54,3 +54,7 @@ Automated tests: `PYTHONPATH=music python3 -m unittest discover -s music/tests -
 ## APPLaunch loading fix
 
 The APPLaunch child now draws the first LCD frame itself; the audio supervisor starts asynchronously. The launcher-provided framebuffer and keyboard paths take precedence. A visible inherited Wayland session is supported too. The foreground lock suppresses duplicate LCD windows from the audio supervisor. On stock framebuffer use Tab to change pages, arrows to select, Enter to activate; Space toggles playback on Now, Esc returns or closes. Diagnostics: `tail -n 80 ~/.local/state/zero-music/studio-launch.log` and `cat /proc/fb`. Hardware qualification is still required.
+
+## Audio-first performance patch
+
+LCD media progress is redrawn once per second; cached artwork is used during playback, with cover discovery deferred until paused. LCD processes run at lower CPU priority, volume and fallback jack polling are throttled. Network audio starts with a 3 s cache target; Studio Bluetooth Smooth uses an 800 ms initial PCM buffer (adds latency). Existing explicit buffer preferences are preserved until you run `zero-music smooth`. Reconnect Bluetooth or restart the receiver to apply the new buffer. `zero-music standard` returns to 240 ms. No global process freezing or network changes. Test on hardware with the same track and output before/after.

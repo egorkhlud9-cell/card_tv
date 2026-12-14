@@ -226,7 +226,7 @@ static int play(void) {
             primed=false;
             refills++;
             idle_since=now;
-            if (!end) prefill=(unsigned)fmin(rate*.65,prefill+rate/10);
+            if (!end) prefill=(unsigned)fmin(rate*1.0,fmax(base,prefill+rate/10));
             memset(levels,0,sizeof(levels));
             peak=ticks=0;
             fprintf(stderr,"PCM empty #%u, input gap %llu ms\n",refills,
@@ -292,7 +292,7 @@ int main(int argc, char **argv) {
     device=argv[5];
     probe=!strcmp(device,"--probe");
     if ((rate!=32000 && rate!=44100 && rate!=48000 && rate!=88200 && rate!=96000) ||
-        (channels!=1 && channels!=2) || latency<120 || latency>450 ||
+        (channels!=1 && channels!=2) || latency<120 || latency>900 ||
         (format!=0x8210 && format!=0x8318 && format!=0x8418 && format!=0x8420)) {
         fprintf(stderr,"Unsupported PCM format or buffering parameters\n");
         return 2;

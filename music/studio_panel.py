@@ -117,7 +117,7 @@ class App:
         self.refresh()
         import os
         studio.atomic(base/"studio-panel-ready",str(os.getpid()))
-        GLib.timeout_add(250,self.refresh)
+        GLib.timeout_add(750,self.refresh)
 
     def send(self,action,**kw):
         try:
@@ -299,15 +299,14 @@ class App:
     def artwork(self,data,now):
         if now<self.next_art:
             return
-        self.next_art=now+1
+        self.next_art=now+3
         picture=None
         try:
             if data.get("title") and data.get("device"):
-                if not self.deck:
-                    picture=self.loader.poll(data,now)
+                if self.deck or data.get("playing") or self.stack.get_visible_child_name()!="now":
+                    picture=covers.cached_picture(data,self.loader)
                 else:
-                    _,path=covers.source(data)
-                    picture=str(path) if path and path.is_file() else None
+                    picture=self.loader.poll(data,now)
             if picture!=self.art:
                 self.art=picture
                 if picture:

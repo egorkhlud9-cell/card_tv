@@ -99,6 +99,7 @@ def start_service():
 
 def main():
     os.umask(0o077)
+    os.nice(5)  # Audio service runs independently at normal priority.
     BASE.mkdir(mode=0o700,parents=True,exist_ok=True)
     with (BASE/LOCK).open("a") as lock:
         try:

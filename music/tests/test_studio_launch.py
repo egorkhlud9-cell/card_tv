@@ -45,6 +45,12 @@ class Launch(unittest.TestCase):
             self.assertEqual(d.frames,3)
             app.key("ESC")
             self.assertFalse(app.running)
+    def test_render_key_only_changes_on_whole_seconds(self):
+        d=dict(playing=True,position=1000,anchor=1000,since=10,duration=5000)
+        other=dict(d,position=1200,anchor=1200,since=10.2)
+        self.assertEqual(fb.render_key(0,{},d,10.4),fb.render_key(0,{},other,10.4))
+        self.assertNotEqual(fb.render_key(0,{},d,10.4),fb.render_key(0,{},d,11.1))
+        self.assertEqual(fb.render_key(2,{},d,10.4),fb.render_key(2,{},d,11.1))
     def test_search_keyboard(self):
         with tempfile.TemporaryDirectory() as tmp:
             app=fb.App(Path(tmp),FakeDisplay())

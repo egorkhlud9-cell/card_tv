@@ -59,6 +59,11 @@ class PCMTests(unittest.TestCase):
             margin=rate//100*4
             self.assertEqual(got[margin:-margin],sent[margin:-margin])
 
+    def test_studio_large_buffer(self):
+        stats,got,sent=simulate(44100,600,ms=800)
+        self.assertIn("refills=0 overflow=0 trimmed=0",stats)
+        self.assertAlmostEqual(len(got)/len(sent),1,delta=.01)
+
     def test_recovery(self):
         stats, got, sent = simulate(44100,300)
         self.assertIn("refills=1 overflow=0 trimmed=0", stats)

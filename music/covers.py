@@ -47,6 +47,17 @@ def source(data):
     return (artist,album), CACHE/(hashlib.sha256(("new:"+key).encode()).hexdigest()+".png")
 
 
+def cached_picture(data,loader=None):
+    """Never start a cover subprocess while the audio-first LCD is playing."""
+    if loader and loader.proc:
+        if loader.proc.poll() is None:
+            loader.proc.terminate()
+        else:
+            loader.proc=None
+    _,path=source(data)
+    return str(path) if path and path.is_file() else None
+
+
 def normalized(value):
     import unicodedata
     value=unicodedata.normalize("NFKC",value.casefold())

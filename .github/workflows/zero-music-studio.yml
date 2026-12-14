@@ -34,3 +34,4 @@ jobs:
           PYTHONPATH=. /usr/bin/python3 -m unittest discover -s tests -p test_music.py -v
           PYTHONPATH=. /usr/bin/python3 -m unittest discover -s tests -p test_pocket.py -v
           PYTHONPATH=. /usr/bin/python3 -m unittest discover -s tests -p test_cinema.py -v
+          PYTHONPATH=. /usr/bin/python3 -m unittest discover -s tests -p test_pcm.py -v

@@ -122,6 +122,21 @@ def clock(ms):
     sec=max(0,int(ms or 0)//1000)
     return "%d:%02d"%(sec//60,sec%60)
 
+def render_key(page, state, data, now):
+    """Metadata changes redraw immediately; media clock redraws only at 1 Hz."""
+    meta=tuple(data.get(k) for k in ("device","title","artist","album","phone","playing","duration","local_file","scene"))
+    if page==0:
+        position=data.get("anchor",data.get("position",0)) or 0
+        if data.get("playing"):
+            position+=max(0,(now-data.get("since",now))*1000)
+        if data.get("duration"):
+            position=min(position,data["duration"])
+        tick=int(position/1000)
+    else:
+        tick=0
+    return state,meta,tick
+
+
 class App:
     def __init__(self,base,display):
         self.base,self.display=base,display
@@ -156,14 +171,13 @@ class App:
         if self.connected and self.notice=="Connecting to music service": self.notice=""
         now=time.monotonic()
         if now<self.next_art: return
-        self.next_art=now+1
+        self.next_art=now+3
         d=self.now
         if not d.get("device"): self.art=self.art_key=None; return
         try:
             import covers
-            if self.state.get("tv"):
-                _,path=covers.source(d)
-                name=str(path) if path and path.is_file() else None
+            if self.page!=0 or self.state.get("tv") or d.get("playing"):
+                name=covers.cached_picture(d,self.loader)
             else:
                 if self.loader is None: self.loader=covers.Loader(self.base/"now.json")
                 name=self.loader.poll(d,now)
@@ -276,8 +290,8 @@ class App:
                 for key in events: self.key(key)
                 now=time.monotonic()
                 if now>=self.next_refresh:
-                    self.next_refresh=now+.25; self.refresh()
-                signature=(self.page,self.selected,self.source,self.query,self.search_focus,self.result_index,self.state,self.now,self.notice,self.connected,self.art_key,int(now) if self.now.get("playing") else 0)
+                    self.next_refresh=now+.5; self.refresh()
+                signature=(self.page,self.selected,self.source,self.query,self.search_focus,self.result_index,render_key(self.page,self.state,self.now,now),self.notice,self.connected,self.art_key)
                 if events or signature!=self.signature: self.paint(); self.signature=signature
         finally:
             if self.loader and self.loader.proc and self.loader.proc.poll() is None: self.loader.proc.terminate()
