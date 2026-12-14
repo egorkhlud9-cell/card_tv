@@ -1,0 +1,31 @@
+name: ZERO Music Studio checks
+on:
+  push:
+    branches: [zero-music-studio]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc libc6-dev libpulse-dev libwayland-dev libwayland-bin wayland-protocols python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0 python3-pil fonts-dejavu-core mpv ffmpeg libmpv2
+      - name: Native build
+        run: bash music/build.sh music
+      - name: Syntax and IPC
+        run: |
+          /usr/bin/python3 -m compileall -q music
+          bash -n music/studio-install.sh music/studio-launch.sh
+          music/zero-film --check
+      - name: Studio and receiver regression tests
+        working-directory: music
+        run: |
+          PYTHONPATH=. /usr/bin/python3 -m unittest discover -s tests -p test_studio.py -v
+          PYTHONPATH=. /usr/bin/python3 -m unittest discover -s tests -p test_music.py -v
+          PYTHONPATH=. /usr/bin/python3 -m unittest discover -s tests -p test_pocket.py -v
+          PYTHONPATH=. /usr/bin/python3 -m unittest discover -s tests -p test_cinema.py -v
