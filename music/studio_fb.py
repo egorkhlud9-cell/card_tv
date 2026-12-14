@@ -297,7 +297,7 @@ class App:
                 self.search_focus="results" if self.state.get("results") else "query"
                 self.result_index=0
         if self.search_focus=="waiting" and not self.state.get("busy") and time.monotonic()>self.notice_until:
-            self.search_focus="results" if self.state.get("results") else "query"
+            self.search_focus="query"
         if self.volume_pending is not None and time.monotonic()>=self.volume_until:
             self.volume_pending=None
         now=time.monotonic()
@@ -500,7 +500,7 @@ class App:
                 preview(c,i,x+4,38,90,54,accent,self.art)
                 label(c,x+7,107,n,11,"111b24" if i==self.selected else "e5edf5",84,True)
                 label(c,x+7,120,("Album","Music video","Ambient")[i],9,"34434a" if i==self.selected else "a4b5c5",84)
-            self.footer(c,"Z/C  Choose    Enter  Apply    Esc  Back")
+            self.footer(c,"Z/C Choose · Enter Apply" if s.get("hdmi") else "HDMI scenes · Saved for next connection")
         elif self.page=="output":
             self.list_view(c,[(n,("Jack first","Local / Jack","Display audio")[i]) for i,n in enumerate(ROUTES)],self.selected)
             label(c,13,126,"HDMI "+("audio OK" if s.get("supported") else "no audio")+

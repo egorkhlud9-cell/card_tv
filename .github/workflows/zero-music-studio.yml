@@ -22,6 +22,8 @@ jobs:
           /usr/bin/python3 -m compileall -q music
           bash -n music/studio-install.sh
           bash -n music/studio-launch.sh
+          bash -n music/radio-install.sh
+          /usr/bin/python3 -m unittest discover -s music/tests -p test_radio_coexistence.py -v
           music/zero-film --check
       - name: APPLaunch foreground and framebuffer smoke tests
         run: PYTHONPATH=music /usr/bin/python3 -m unittest discover -s music/tests -p test_studio_launch.py -v
