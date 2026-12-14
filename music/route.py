@@ -55,9 +55,15 @@ def hdmi(row):
 
 
 def available(row):
-    for port in row.get("ports") or []:
-        if isinstance(port, dict) and port.get("name") == row.get("active_port"):
-            return port.get("availability") not in ("no", "not available")
+    active = row.get("active_port")
+    if isinstance(active,dict):
+        active=active.get("name")
+    ports=row.get("ports") or []
+    if isinstance(ports,dict):
+        ports=[dict(v,name=k) for k,v in ports.items() if isinstance(v,dict)]
+    for port in ports:
+        if isinstance(port,dict) and port.get("name")==active:
+            return port.get("availability") not in ("no","not available",False)
     return True
 
 

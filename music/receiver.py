@@ -21,6 +21,7 @@ import cinema
 import blue
 import pocket
 import tags
+import studio
 from route import Audio, RUNTIME, displays, hdmi_connected, listing, pick_display, run
 
 HERE = Path(__file__).resolve().parent
@@ -224,7 +225,7 @@ class VideoGuard:
             if stats["queue"]<65:
                 self.since=None
                 return "stop" if running else "wait"
-        elif now.get("buffered") or bridge.ENABLED.exists():
+        elif now.get("buffered") or (bridge.ENABLED.exists() and not now.get("studio_track")):
             self.since=None
             if self.missing is None:
                 self.missing=clock
@@ -251,6 +252,8 @@ def serve():
     screen, audio, player = Display(), Audio(), bridge.Player()
     movie=cinema.Movie(STATE)
     mobile=pocket.Pocket(STATE.parent)
+    deck=studio.Studio(BASE) if (bridge.CONFIG/"studio-enabled").exists() else None
+    deck_panel=studio.Panel(BASE) if deck else None
     inserted=False
     retry_bus=0
     guard=VideoGuard()
@@ -271,7 +274,7 @@ def serve():
             try:
                 clock=time.monotonic()
                 plugged=hdmi_connected()
-                requested=mobile.detect(plugged,clock,AUDIO_ONLY.exists() or
+                requested=not deck and mobile.detect(plugged,clock,AUDIO_ONLY.exists() or
                                          (bridge.CONFIG/"pocket-off").exists())
                 if (requested and not inserted) or REOPEN.exists():
                     HIDDEN.unlink(missing_ok=True)
@@ -289,7 +292,7 @@ def serve():
                             watch=Watch(bus,buffered)
                         now,pcm=watch.snapshot(bus,clock)
                     except ERRORS as exc:
-                        if not mobile.active:
+                        if not mobile.active and not deck:
                             raise
                         retry_bus=clock+3
                         print("Portable · Bluetooth unavailable",type(exc).__name__,flush=True)
@@ -308,7 +311,20 @@ def serve():
                     now=mobile.update(phone,audio.sink,pause_phone)
                     if now.get("local_file"):
                         pcm=None
+                if deck:
+                    def phone_control(action):
+                        if phone and phone.get("control") and bus:
+                            try:
+                                blue.command(bus,phone["control"],action)
+                            except ERRORS:
+                                deck.message="Bluetooth control unavailable"
+                    now=deck.update(phone,phone_control,audio.sink,select_scene,clock)
+                    if now and now.get("studio_track"):
+                        pcm=None
                 if not now:
+                    if deck_panel:
+                        deck_panel.stop()
+                        deck.publish("",False)
                     background.sync(False)
                     if live:
                         movie.stop()
@@ -329,19 +345,25 @@ def serve():
                 force = REOPEN.exists()
                 if force:
                     REOPEN.unlink(missing_ok=True)
-                check = (mode, plugged, now["device"], now["active"], now["playing"],mobile.active)
+                want_audio=deck.route(plugged,clock) if deck else None
+                check = (mode, plugged, now["device"], now["active"], now["playing"],mobile.active,
+                         want_audio,deck.mode if deck else None,deck.jack_value if deck else None)
                 changed = check != last_check
-                display_change = not last_check or check[:2] != last_check[:2] or check[-1]!=last_check[-1]
+                display_change = not last_check or check[:2] != last_check[:2] or check[5]!=last_check[5]
                 if display_change or force or clock >= next_display:
                     options = displays()
                     next_display = clock + (2 if display_change or not options else 20)
-                tv = False if mobile.active else television(mode, plugged, options)
+                tv = (plugged and television("auto",plugged,options)) if deck else (
+                     False if mobile.active else television(mode,plugged,options))
+                route_tv=want_audio if deck else tv
                 if old and old["tv"] != tv:
                     changed = True
                 if changed or clock >= next_audio:
                     try:
-                        output = audio.apply(tv, now["device"].split("dev_")[-1])
-                        waiting = not output or (tv and output != "HDMI")
+                        output = audio.apply(route_tv, now["device"].split("dev_")[-1])
+                        if deck:
+                            deck.jack_port(audio.sink)
+                        waiting = not output or (route_tv and output != "HDMI")
                         next_audio = clock + (2 if waiting or changed else 30)
                     except ERRORS as exc:
                         if last_error != str(exc):
@@ -351,7 +373,7 @@ def serve():
                 ready = player.sync(bus, pcm, audio.sink) if buffered else False
                 now.update(output=audio.output, tv=tv, buffered=ready,
                            codec=pcm["codec"] if pcm else "", rate=pcm["rate"] if pcm else 0)
-                if buffered and not ready and not now.get("local_file") and now["playing"] and last_error != "no PCM":
+                if buffered and not ready and not now.get("local_file") and not now.get("studio_track") and now["playing"] and last_error != "no PCM":
                     print("Waiting for BlueALSA music stream. Check zero-music doctor.", flush=True)
                     last_error = "no PCM"
                 if ready and last_error == "no PCM":
@@ -379,10 +401,18 @@ def serve():
                     write(STATE, json.dumps(now, ensure_ascii=False))
                 old = now
                 last_check = check
-                screen.sync(env, tv, force)
+                if deck:
+                    if tv:
+                        screen.sync(env,tv,force)
+                    else:
+                        screen.stop()
+                    deck.publish(audio.output,tv)
+                    deck_panel.sync(options,tv,not HIDDEN.exists() and not AUDIO_ONLY.exists(),force)
+                else:
+                    screen.sync(env,tv,force)
                 if visible and scene=="video" and screen.proc and not HIDDEN.exists():
                     try:
-                        decision=guard.check(now,clock,bridge.meter() if buffered else None,movie.proc is not None)
+                        decision=guard.check(now,clock,bridge.meter() if buffered and not now.get("studio_track") else None,movie.proc is not None)
                         if decision=="play":
                             movie.sync(now,env)
                         if decision=="stop" or (movie.key and movie.proc is None):
@@ -416,6 +446,10 @@ def serve():
                 time.sleep(2)
     finally:
         mobile.close()
+        if deck_panel:
+            deck_panel.stop()
+        if deck:
+            deck.close()
         movie.stop()
         background.sync(False)
         player.stop()
@@ -487,7 +521,10 @@ def doctor():
     if read(BASE/"video-stats"):
         print(read(BASE/"video-stats"))
     print("TV focus", "on" if focus.FLAG.exists() else "off",read(focus.STATE))
-    print("Маршрут", read(MODE, "auto"), "· HDMI", "подключён" if hdmi_connected() else "отключён")
+    studio_mode=(bridge.CONFIG/"studio-enabled").exists()
+    print("Маршрут", studio.read(bridge.CONFIG/"studio-route","auto") if studio_mode else read(MODE,"auto"), "· HDMI", "подключён" if hdmi_connected() else "отключён")
+    if studio_mode:
+        print("Studio audio ELD",studio.hdmi_audio())
     for args in (("systemctl", "--user", "is-active", "zero-music.service"),
                  ("pactl", "get-default-sink"), ("pactl", "list", "short", "sinks"),
                  ("pactl", "list", "short", "sink-inputs")):
@@ -653,8 +690,15 @@ def main():
     elif action == "doctor":
         doctor()
     elif action in ("auto", "local", "hdmi"):
-        write(MODE, action)
-        print("Режим", action)
+        if (bridge.CONFIG/"studio-enabled").exists():
+            try:
+                studio.send(BASE,"route",mode=action)
+            except OSError:
+                studio.atomic(bridge.CONFIG/"studio-route",action)
+            print("Аудиовыход",action)
+        else:
+            write(MODE, action)
+            print("Режим", action)
     elif action == "audio-only":
         bridge.CONFIG.mkdir(parents=True,exist_ok=True)
         AUDIO_ONLY.touch()
@@ -674,6 +718,9 @@ def main():
         HIDDEN.touch()
     elif action == "show":
         AUDIO_ONLY.unlink(missing_ok=True)
+        if (bridge.CONFIG/"studio-enabled").exists():
+            (BASE/"studio-open").touch()
+            (BASE/"studio-panel-hidden").unlink(missing_ok=True)
         REOPEN.touch()
     else:
         bus = blue.system_bus()

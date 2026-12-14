@@ -81,6 +81,8 @@ def public_url(value, source):
 
 def normalize(row, source):
     url = row.get("webpage_url") or row.get("url") or ""
+    if not isinstance(url,str):
+        return None
     if source == "youtube" and re.fullmatch(r"[A-Za-z0-9_-]{11}", url):
         url = "https://www.youtube.com/watch?v=" + url
     if not public_url(url, source):
@@ -272,6 +274,7 @@ class Studio:
         self.next_volume = 0
         self.volume = 70
         self.pause_until = 0
+        self.cancel_resolve = False
 
     def load_saved(self):
         try:
@@ -461,6 +464,9 @@ class Studio:
                 self.player.reroute(sink)
             except OSError:
                 self.player.fail("Audio output disconnected")
+                self.message=self.player.error
+                self.player.stop()
+                self.track=None
         if sink and clock >= self.next_volume:
             self.next_volume = clock+3
             try:

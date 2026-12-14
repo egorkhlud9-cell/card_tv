@@ -755,6 +755,14 @@ def state_key(data):
 def action(data,which):
     if not which:
         return
+    if data.get("studio_track"):
+        import studio
+        from route import RUNTIME
+        try:
+            studio.send(RUNTIME/"zero-music","toggle")
+        except OSError:
+            pass
+        return
     from gi.repository import GLib
     import blue
     try:
