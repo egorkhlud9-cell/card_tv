@@ -18,6 +18,16 @@ for _ in {1..50}; do
     sleep .2
 done
 [[ -S "$base/studio.sock" ]] || { echo "Studio receiver not ready"; exit 1; }
+for _ in {1..60}; do
+    [[ -s "$base/studio-panel-ready" ]] && break
+    [[ -e "$base/studio-open" ]] || exit 0
+    sleep .2
+done
+if [[ ! -s "$base/studio-panel-ready" ]]; then
+    rm -f -- "$base/studio-open"
+    echo "No internal display window; inspect zero-music.service logs"
+    exit 1
+fi
 while [[ -e "$base/studio-open" ]] && systemctl --user is-active --quiet zero-music.service; do
     sleep 1
 done

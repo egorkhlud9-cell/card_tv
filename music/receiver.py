@@ -361,8 +361,16 @@ def serve():
                 if changed or clock >= next_audio:
                     try:
                         if deck and not route_tv:
-                            deck.jack_port()
-                        output = audio.apply(route_tv, now["device"].split("dev_")[-1])
+                            try:
+                                deck.jack_port()
+                            except ERRORS as exc:
+                                print("Analog port:",exc,flush=True)
+                        try:
+                            output=audio.apply(route_tv,now["device"].split("dev_")[-1])
+                        except ERRORS:
+                            if not deck or not route_tv:
+                                raise
+                            output=audio.apply(False,now["device"].split("dev_")[-1])
                         waiting = not output or (route_tv and output != "HDMI")
                         next_audio = clock + (2 if waiting or changed else 30)
                     except ERRORS as exc:

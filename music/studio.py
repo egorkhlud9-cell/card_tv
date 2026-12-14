@@ -319,6 +319,7 @@ class Studio:
         self.track = None
         self.message = ""
         self.pending = None
+        self.pending_deadline = 0
         self.job = None
         self.outbox = queue.Queue(maxsize=1)
         self.last = None
@@ -434,7 +435,7 @@ class Studio:
                     (self.base/"studio-open").unlink(missing_ok=True)
                 elif a == "search" and obj.get("source") in SOURCES and isinstance(obj.get("query"),str):
                     source, query = obj["source"], clean(obj["query"],120)
-                    if self.task("search", lambda: search(source, query, list(self.saved))):
+                    if self.task("search", lambda source=source,query=query,saved=list(self.saved): search(source,query,saved)):
                         self.source, self.query = source, query
                 elif a == "select" and obj.get("generation") == self.generation:
                     i = obj.get("index")
@@ -500,8 +501,12 @@ class Studio:
                 self.message = str(len(result))+" tracks"
             elif not getattr(self,"cancel_resolve",False):
                 self.pending = result
+                self.pending_deadline = clock+12
                 self.pause_until = 0
             self.cancel_resolve = False
+        if self.pending and not sink and clock>=self.pending_deadline:
+            self.pending=None
+            self.message="No audio output available"
         if self.pending and sink:
             if phone and phone.get("playing"):
                 if not self.pause_until:
@@ -589,6 +594,7 @@ class Panel:
                 self.proc.kill()
                 self.proc.wait()
         self.proc = self.key = None
+        (self.base/"studio-panel-ready").unlink(missing_ok=True)
 
     def sync(self, options, tv, visible, force=False):
         if force:
@@ -596,6 +602,7 @@ class Panel:
             self.retry = 0
         if self.proc and self.proc.poll() is not None:
             self.proc = self.key = None
+            (self.base/"studio-panel-ready").unlink(missing_ok=True)
             self.retry = time.monotonic()+2
         if not visible or (self.base/"studio-panel-hidden").exists():
             self.stop()

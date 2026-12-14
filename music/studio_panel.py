@@ -113,6 +113,8 @@ class App:
         self.fullscreen()
         self.window.get_screen().connect("monitors-changed",lambda *_:self.fullscreen())
         self.refresh()
+        import os
+        studio.atomic(base/"studio-panel-ready",str(os.getpid()))
         GLib.timeout_add(250,self.refresh)
 
     def send(self,action,**kw):
@@ -408,6 +410,9 @@ class App:
         return False
 
     def close(self,*_):
+        (self.base/"studio-panel-hidden").touch()
+        (self.base/"studio-open").unlink(missing_ok=True)
+        (self.base/"studio-panel-ready").unlink(missing_ok=True)
         self.send("close")
         if self.loader.proc and self.loader.proc.poll() is None:
             self.loader.proc.terminate()
