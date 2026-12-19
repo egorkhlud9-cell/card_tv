@@ -411,7 +411,10 @@ class App:
         elif key=="ENTER" and limit:
             if self.page=="sources": self.open_source()
             elif self.page=="scenes":
-                self.send("scene",mode=studio.SCENES[self.selected]); self.change_page("now")
+                if self.selected==1 and not self.state.get("tv"):
+                    self.notice="Cinema requires HDMI in this build"
+                else:
+                    self.send("scene",mode=studio.SCENES[self.selected]); self.change_page("now")
             elif self.page=="output":
                 self.send("route",mode=studio.ROUTES[self.selected]); self.change_page("now")
             elif self.page=="queue":
@@ -457,7 +460,18 @@ class App:
                "menu":"QUICK MENU","sources":"MUSIC LIBRARY","search":"SEARCH",
                "scenes":"VISUAL MODES","output":"AUDIO OUTPUT","queue":"PLAY QUEUE","track":"TRACK ACTIONS"}[self.page]
         self.header(c,title)
-        if self.page=="now":
+        if self.page=="now" and not s.get("tv") and d.get("scene")=="nature":
+            preview(c,2,8,29,304,112,accent,self.art)
+            shade=cairo.LinearGradient(0,65,0,141)
+            shade.add_color_stop_rgba(0,0,0,0,0)
+            shade.add_color_stop_rgba(1,0,0,0,.92)
+            c.save(); rounded(c,8,29,304,112,6); c.clip()
+            c.set_source(shade); c.paint(); c.restore()
+            label(c,16,48,time.strftime("%H:%M"),19,"ffffff",100,True)
+            label(c,16,112,d.get("title") or "Ambient",17,"ffffff",286,True)
+            label(c,16,130,d.get("artist") or "Choose a source",10,"d1dce5",286)
+            self.footer(c,"Z/C  Track    F/X  Volume    Enter  Menu")
+        elif self.page=="now":
             art_tile(c,self.art,12,32,93,accent)
             label(c,116,43,("HDMI · "+d.get("scene","cover").upper()) if s.get("tv") else (d.get("phone") or "Choose a source"),9,accent,190,True)
             label(c,116,66,d.get("title") or "ZERO Music",18,"ffffff",190,True)
@@ -500,7 +514,7 @@ class App:
                 preview(c,i,x+4,38,90,54,accent,self.art)
                 label(c,x+7,107,n,11,"111b24" if i==self.selected else "e5edf5",84,True)
                 label(c,x+7,120,("Album","Music video","Ambient")[i],9,"34434a" if i==self.selected else "a4b5c5",84)
-            self.footer(c,"Z/C Choose · Enter Apply" if s.get("hdmi") else "Z/C Choose · Enter saves HDMI scene")
+            self.footer(c,"Z/C Choose · Enter Apply" if s.get("hdmi") else "Cinema requires HDMI · Other modes local")
         elif self.page=="output":
             self.list_view(c,[(n,("Jack first","Local / Jack","Display audio")[i]) for i,n in enumerate(ROUTES)],self.selected)
             label(c,13,126,"HDMI "+("audio OK" if s.get("supported") else "no audio")+

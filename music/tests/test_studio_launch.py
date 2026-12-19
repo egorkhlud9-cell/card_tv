@@ -68,6 +68,12 @@ class Launch(unittest.TestCase):
             app.key("x"); self.assertEqual(app.result_index,1)
             app.key("ENTER"); self.assertEqual(calls[-1][0],"select")
             self.assertEqual(app.page,"now")
+    def test_portable_landscape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d=FakeDisplay(); app=fb.App(Path(tmp),d)
+            app.now={"scene":"nature","title":"Test","artist":"Artist"}
+            app.paint()
+            self.assertEqual(d.frames,1)
     def test_palette_from_art(self):
         art=cairo.ImageSurface(cairo.FORMAT_RGB24,16,16)
         c=cairo.Context(art); c.set_source_rgb(1,0,0); c.paint()

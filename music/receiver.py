@@ -406,7 +406,7 @@ def serve():
                         and cinema.position(now)<4 and cinema.position(old)>15):
                     guard.reset()
                     movie.stop()
-                now["scene"]=scene if tv else "cover"
+                now["scene"]=scene if deck or tv else "cover"
                 if guard.blocked and guard.key==cinema.track(now):
                     now["scene"]="cover"
                 if movie.key and (scene!="video" or not visible or movie.key!=cinema.track(now)):
